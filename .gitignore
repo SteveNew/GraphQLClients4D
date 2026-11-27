@@ -1,0 +1,64 @@
+# Compiled units and packages
+*.dcu
+*.dpu
+*.dcp
+*.bpl
+*.bpi
+
+# Linker output
+*.exe
+*.dll
+*.so
+*.apk
+*.map
+*.lib
+*.a
+
+# Resources (compiled from .rc by the IDE)
+*.res
+*.rsm
+*.drc
+
+# IDE build output directories
+Win32/
+Win64/
+Win64x/
+WinARM64EC/
+Android/
+iOSDevice32/
+iOSDevice64/
+iOSSimulator/
+OSX32/
+Linux64/
+
+# IDE metadata and caches
+__history/
+__recovery/
+*.identcache
+*.stat
+*.dsk
+*.tvsconfig
+ModelSupport*/
+
+# User-local project overrides (machine-specific paths, breakpoints, etc.)
+*.dproj.local
+*.dof
+
+# Backup and temp files
+*.~*
+*.$$$
+*.bak
+*.tmp
+*.vlb
+
+# Claude Code files and folders
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+docs/superpowers/
+
+# Generated palette-icon resource is checked in (see scripts/New-ComponentIcons.ps1)
+!resources/*.res
+
+# IDE-local group project settings
+*.groupproj.local

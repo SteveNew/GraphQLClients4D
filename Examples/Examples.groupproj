@@ -1,0 +1,48 @@
+﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+    <PropertyGroup>
+        <ProjectGuid>{698BCDC8-5C6D-4E1D-9CE5-04B478FDB947}</ProjectGuid>
+    </PropertyGroup>
+    <ItemGroup>
+        <Projects Include="Generic\GenericDemo.dproj">
+            <Dependencies/>
+        </Projects>
+        <Projects Include="Monday\MondayDemo.dproj">
+            <Dependencies/>
+        </Projects>
+    </ItemGroup>
+    <ProjectExtensions>
+        <Borland.Personality>Default.Personality.12</Borland.Personality>
+        <Borland.ProjectType/>
+        <BorlandProject>
+            <Default.Personality/>
+        </BorlandProject>
+    </ProjectExtensions>
+    <Target Name="GenericDemo">
+        <MSBuild Projects="Generic\GenericDemo.dproj"/>
+    </Target>
+    <Target Name="GenericDemo:Clean">
+        <MSBuild Projects="Generic\GenericDemo.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="GenericDemo:Make">
+        <MSBuild Projects="Generic\GenericDemo.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="MondayDemo">
+        <MSBuild Projects="Monday\MondayDemo.dproj"/>
+    </Target>
+    <Target Name="MondayDemo:Clean">
+        <MSBuild Projects="Monday\MondayDemo.dproj" Targets="Clean"/>
+    </Target>
+    <Target Name="MondayDemo:Make">
+        <MSBuild Projects="Monday\MondayDemo.dproj" Targets="Make"/>
+    </Target>
+    <Target Name="Build">
+        <CallTarget Targets="GenericDemo;MondayDemo"/>
+    </Target>
+    <Target Name="Clean">
+        <CallTarget Targets="GenericDemo:Clean;MondayDemo:Clean"/>
+    </Target>
+    <Target Name="Make">
+        <CallTarget Targets="GenericDemo:Make;MondayDemo:Make"/>
+    </Target>
+    <Import Project="$(BDS)\Bin\CodeGear.Group.Targets" Condition="Exists('$(BDS)\Bin\CodeGear.Group.Targets')"/>
+</Project>

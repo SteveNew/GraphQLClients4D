@@ -1,0 +1,44 @@
+﻿package GraphQLClients4D_D;
+
+{$R *.res}
+{$R '..\..\resources\GraphQLClients4D_Icons.res'}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE DEBUG}
+{$ENDIF IMPLICITBUILDING}
+{$DESIGNONLY}
+{$IMPLICITBUILD ON}
+
+requires
+  rtl,
+  GraphQLClients4D,
+  designide,
+  dcldb;
+
+contains
+  GraphQL.Vcl.GridEmoji in '..\..\Vcl\GraphQL.Vcl.GridEmoji.pas',
+  GraphQL.Vcl.SchemaExplorer in '..\..\Vcl\GraphQL.Vcl.SchemaExplorer.pas' {SchemaExplorerFrame: TFrame},
+  GraphQL.Design.QueryDialog in '..\RAD Studio 13.0\GraphQL.Design.QueryDialog.pas',
+  GraphQL.Design.Registration in '..\RAD Studio 13.0\GraphQL.Design.Registration.pas';
+
+end.
