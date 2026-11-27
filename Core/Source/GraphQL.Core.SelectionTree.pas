@@ -144,13 +144,24 @@ end;
 procedure TGraphQLTreeNode.Toggle;
 var
   LArg: TGraphQLInputValue;
+  LPaged: Boolean;
 begin
   if FIsKind then Exit;
   FChecked := not FChecked;
+  // Required arguments become variables. So do the ones every list/paging field wants even though
+  // they are optional: ids, and limit/cursor (TGraphQLQuery fills $limit/$cursor from PageSize and
+  // the cursor path, so one ticked field pages without any hand-written text).
   if FChecked and (Trim(FArgText) = '') then
+  begin
+    // limit only means "page size" next to a cursor (boards(limit:) is a plain count)
+    LPaged := False;
     for LArg in FField.Args do
-      if LArg.IsRequired then
+      if SameText(LArg.Name, 'cursor') then LPaged := True;
+    for LArg in FField.Args do
+      if LArg.IsRequired or SameText(LArg.Name, 'ids') or
+         (LPaged and (SameText(LArg.Name, 'limit') or SameText(LArg.Name, 'cursor'))) then
         FArgText := FArgText + LArg.Name + '=$' + LArg.Name + sLineBreak;
+  end;
 end;
 
 function TGraphQLTreeNode.FieldRoot: TGraphQLTreeNode;

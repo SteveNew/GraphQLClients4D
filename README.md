@@ -204,7 +204,7 @@ GraphQLQuery1.Open;
 - `Apply` sets `ItemsPath` to the deepest list of objects on the selection's first path (`boards[0].items_page.items`, `posts.data`), suggests `CursorPath` and `TotalCountPath` when the selection has a `cursor` or `totalCount` field, and puts a `{"name":null}` skeleton for the variables into `QueryVariables`. `$limit` and `$cursor` are left to `TGraphQLQuery`.
 - For mutations use `rkMutation`; `Generate` returns the document and you run it with `Execute`.
 - Values in `Args` are GraphQL literals or `$variables`, inserted as written. Interfaces and unions (`... on Type`) are not covered yet.
-- The Generic example's **Schema explorer** tab shows both classes behind a tree view: tick fields, type arguments, press Run.
+- The Generic example's **Schema explorer** tab shows both classes behind a tree view: tick fields, type arguments, press Run. Ticking a field turns its required arguments into variables, and also ids, plus limit/cursor on a field that has a cursor (monday's items_page): TGraphQLQuery fills limit/cursor from PageSize and the cursor path, so the generated query pages as it is and you only supply ids in QueryVariables.
 - **Design time:** with a `Connection` assigned, the `Query` property of `TGraphQLQuery` opens a query builder in the Object Inspector (the same tree as the explorer tab). Load the schema, tick fields, set the arguments, press **Use this query**: `Query`, `ItemsPath`, `CursorPath`, `TotalCountPath` and the variable skeleton are written into the component. **Edit as text...** (or no `Connection`) opens the ordinary text editor. The tree behind both is `TGraphQLSelectionTree` (`GraphQL.Core.SelectionTree`), a VCL-free model, so it is tested and reusable.
 
 #### Writing back from the grid
