@@ -119,6 +119,8 @@ type
     [Test]
     procedure Toggle_FillsRequiredArgumentsAsVariables_OnlyWhenEmpty;
     [Test]
+    procedure Toggle_OffersIdsAndPagingVariables;
+    [Test]
     procedure ArgumentsHint_MarksRequiredArguments;
     [Test]
     procedure BuildSelection_TickedDescendants_IncludeTheirAncestors;
@@ -198,7 +200,7 @@ begin
       Fld('continent', Obj('Continent'), '[' + Arg('code', NonNull(Scalar('ID'))) + ']') + ',' +
       Fld('countries', NonNull(ListOf(NonNull(Obj('Country'))))) + ',' +
       Fld('posts', Obj('PostsPage'), '[' + Arg('limit', Scalar('Int')) + ',' + Arg('cursor', Scalar('String')) + ']') + ',' +
-      Fld('boards', ListOf(Obj('Board')), '[' + Arg('ids', ListOf(NonNull(Scalar('ID')))) + ']') +
+      Fld('boards', ListOf(Obj('Board')), '[' + Arg('ids', ListOf(NonNull(Scalar('ID')))) + ',' + Arg('limit', Scalar('Int')) + ']') +
     ']') + ',' +
     TypeDef('OBJECT', 'Continent', '[' +
       Fld('code', NonNull(Scalar('ID'))) + ',' + Fld('name', NonNull(Scalar('String'))) + ',' +
@@ -678,6 +680,20 @@ begin
   Assert.AreEqual('[x] countries  : [Country!]!', LNode.Caption);
   Assert.AreEqual('Query  (Query)', FTree.Roots[0].Caption);
   Assert.AreEqual('Mutation  (Mutation)', FTree.Roots[1].Caption);
+end;
+
+procedure TSelectionTreeTests.Toggle_OffersIdsAndPagingVariables;
+var
+  LBoards, LPage: TGraphQLTreeNode;
+begin
+  LBoards := Root('boards');
+  LBoards.Toggle;                                   // optional ids -> offered as a variable
+  Assert.AreEqual('ids=$ids', Trim(LBoards.ArgText));   // boards(limit:) is a plain count: not offered
+  LPage := Kid(LBoards, 'items_page');              // optional limit/cursor -> the paging pair
+  LPage.Toggle;
+  Assert.AreEqual('limit=$limit' + sLineBreak + 'cursor=$cursor', Trim(LPage.ArgText));
+  Kid(LPage, 'cursor').Toggle;
+  Kid(Kid(LPage, 'items'), 'id').Toggle;
 end;
 
 procedure TSelectionTreeTests.Toggle_FillsRequiredArgumentsAsVariables_OnlyWhenEmpty;
