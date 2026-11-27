@@ -1,0 +1,663 @@
+{*
+ * GraphQL.Core.DataSet
+ *
+ * Copyright (c) 2026 Steffen Nyeland/FixedByCode
+ * Licensed under the MIT License — see LICENSE in the repository root.
+ *
+ * TGraphQLDataSet — TFDMemTable subclass with paginated Open, field mapping, and CachedUpdates support.
+ *}
+
+unit GraphQL.Core.DataSet;
+
+interface
+
+{$SCOPEDENUMS ON}
+
+uses
+  System.Classes, System.SysUtils, System.JSON, System.Variants,
+  System.Generics.Collections,
+  Data.DB,
+  FireDAC.Comp.Client,
+  FireDAC.Stan.Intf,
+  GraphQL.Core.Connection,
+  GraphQL.Core.Response,
+  GraphQL.Core.Delta,
+  GraphQL.Core.Extractor,
+  GraphQL.Core.TypeMapper,
+  GraphQL.Core.Errors;
+
+type
+  TGraphQLOpenEvent = procedure(Sender: TObject;
+                                const AError: string) of object;
+
+  TGraphQLUpdateErrorAction = (uaSkip, uaAbort, uaRetry, uaIgnore);
+
+  TGraphQLUpdateErrorEvent = procedure(Sender: TObject;
+                                       const ADelta: TGraphQLDelta;
+                                       AMutationIndex: Integer;
+                                       const AError: string;
+                                       var AAction: TGraphQLUpdateErrorAction) of object;
+
+  TGraphQLFetchProgressEvent = procedure(Sender: TObject;
+                                          AFetchedSoFar: Integer;
+                                          ATotalItems: Integer) of object;
+
+  TGraphQLDataSet = class(TFDMemTable)
+  private
+    FResponseExtractor: IGraphQLResponseExtractor;
+    FFieldGraphQLTypes: TDictionary<string, string>;
+    FFieldLabels:       TDictionary<string, string>;   // field name -> DisplayLabel
+    FKeyFieldNames:     TArray<string>;
+    FCurrentCursor:     string;
+    FTotalItemCount:    Integer;
+    FFetchedCount:      Integer;
+    FLastQuery:         string;
+    FLastResponse:      IGraphQLResponse;
+    FOnAfterOpen:       TGraphQLOpenEvent;
+    FOnUpdateError:     TGraphQLUpdateErrorEvent;
+    FOnFetchProgress:   TGraphQLFetchProgressEvent;
+
+    // Hide inapplicable TFDMemTable published properties
+    property FileName;
+    property LocalSQL;
+    property FetchOptions;
+    property ResourceOptions;
+    property FormatOptions;
+
+    procedure CheckReady;
+    procedure ResetLoadState;
+    procedure RebuildFieldDefs;
+    procedure DoPopulatePage(AItems: TJSONArray);
+    function  BuildDeltaRecord(ADeltaDS: TDataSet): TGraphQLDelta;
+
+  protected
+    FConnection: TGraphQLConnection;
+    FPageSize:   Integer;
+
+    procedure DefineFields; virtual;
+    // Validates connection/extractor, resets paging state and rebuilds FieldDefs.
+    // Vendors may override to prepare defaults (call inherited last).
+    procedure PrepareOpen; virtual;
+    // Fetches and loads the first page. Vendors may extend it (e.g. fetch all pages).
+    procedure LoadInitialData; virtual;
+    procedure OpenCursor(InfoQuery: Boolean); override;
+    procedure DoAfterOpen; override;
+    procedure InternalRefresh; override;
+    // TDBNavigator's Apply Updates button runs through IDataSetCommandSupport, which
+    // TFDDataSet implements by calling its own (non-virtual) ApplyUpdates.
+    procedure ExecuteCommand(const ACommand: string;
+                             const AArgs: array of const); override;
+    function  BuildQuery(const ACursor: string): string; virtual; abstract;
+    // GraphQL variables sent with the page query (caller frees). nil = none.
+    function  BuildVariables(const ACursor: string): TJSONObject; virtual;
+    // Runs the query for one page (BuildQuery + BuildVariables), records it in LastQuery and
+    // raises on errors[]. Subclasses may override, e.g. to reuse an already fetched page.
+    function  ExecutePage(const ACursor: string): IGraphQLResponse; virtual;
+    function  BuildMutation(const ADelta: TGraphQLDelta): TArray<string>; virtual; abstract;
+    // What ApplyUpdates actually sends for a changed row (the cursor is on that row). The
+    // default wraps the strings of BuildMutation, without variables. Override it to attach
+    // GraphQL variables; the caller frees each request's Variables.
+    function  BuildMutationRequests(const ADelta: TGraphQLDelta): TArray<TGraphQLMutationRequest>; virtual;
+    // Called by ApplyUpdates after a mutation succeeds, while the cursor is on the
+    // row it belongs to. Vendors override it to read server-generated values
+    // (e.g. the new item id after an insert) out of AResponse and write them back.
+    procedure DoMutationApplied(const ADelta: TGraphQLDelta;
+                                AMutationIndex: Integer;
+                                const AResponse: IGraphQLResponse); virtual;
+
+    procedure AddGraphQLField(const AFieldName, AGraphQLType: string;
+                               AFieldType: TFieldType;
+                               ASize: Integer = 0;
+                               AIsKey: Boolean = False;
+                               const ADisplayLabel: string = '');
+  public
+    constructor Create(AOwner: TComponent); override;
+    destructor  Destroy; override;
+
+    // Fills FieldDefs from DefineFields without opening the dataset. Used at design
+    // time so the Fields Editor can create persistent fields ("Add all fields").
+    // Raises when the dataset is active or has no Connection.
+    procedure LoadFieldDefs;
+    procedure OpenAsync(AOnComplete: TGraphQLOpenEvent = nil);
+    procedure FetchNextPage;
+    function  ApplyUpdates(AMaxErrors: Integer): Integer; reintroduce;
+
+    property ResponseExtractor: IGraphQLResponseExtractor
+      read FResponseExtractor write FResponseExtractor;
+    property TotalItemCount:  Integer read FTotalItemCount;
+    property FetchedCount:    Integer read FFetchedCount;
+    property CurrentCursor:   string  read FCurrentCursor;
+    property LastQuery:       string  read FLastQuery;
+    // The most recent page response (or Execute response), whole - handy to see what the server
+    // actually returned, e.g. to find the right ItemsPath. nil before the first request.
+    property LastResponse:    IGraphQLResponse read FLastResponse;
+
+  published
+    property Connection:    TGraphQLConnection     read FConnection    write FConnection;
+    property PageSize:      Integer                read FPageSize      write FPageSize    default 100;
+    property OnAfterOpen:   TGraphQLOpenEvent      read FOnAfterOpen   write FOnAfterOpen;
+    property OnUpdateError: TGraphQLUpdateErrorEvent
+      read FOnUpdateError write FOnUpdateError;
+    property OnFetchProgress: TGraphQLFetchProgressEvent
+      read FOnFetchProgress write FOnFetchProgress;
+    // TFDMemTable properties that remain applicable:
+    property CachedUpdates;
+    property FilterOptions;
+    property IndexDefs;
+    property IndexName;
+    property Filter;
+    property Filtered;
+    property MasterSource;
+    property MasterFields;
+  end;
+
+implementation
+
+uses
+  FireDAC.DatS,          // TFDDatSRow — per-row AcceptChanges
+  FireDAC.Comp.DataSet;  // TFDUpdateRecordTypes, TFDUpdateRecordType
+
+{ TGraphQLDataSet }
+
+constructor TGraphQLDataSet.Create(AOwner: TComponent);
+begin
+  inherited;
+  FFieldGraphQLTypes := TDictionary<string, string>.Create;
+  FFieldLabels       := TDictionary<string, string>.Create;
+  FTotalItemCount    := -1;
+  FPageSize          := 100;
+end;
+
+destructor TGraphQLDataSet.Destroy;
+begin
+  FFieldLabels.Free;
+  FFieldGraphQLTypes.Free;
+  inherited;
+end;
+
+procedure TGraphQLDataSet.AddGraphQLField(const AFieldName, AGraphQLType: string;
+                                           AFieldType: TFieldType;
+                                           ASize: Integer;
+                                           AIsKey: Boolean;
+                                           const ADisplayLabel: string);
+var
+  LDef: TFieldDef;
+begin
+  // Always update lookups before the FieldDef guard so re-open works correctly
+  FFieldGraphQLTypes.AddOrSetValue(AFieldName, AGraphQLType);
+  if ADisplayLabel <> '' then
+    FFieldLabels.AddOrSetValue(AFieldName, ADisplayLabel);
+  if AIsKey then
+    FKeyFieldNames := FKeyFieldNames + [AFieldName];
+
+  if FieldDefs.IndexOf(AFieldName) >= 0 then
+    Exit;
+
+  LDef          := FieldDefs.AddFieldDef;
+  LDef.Name     := AFieldName;
+  LDef.DataType := AFieldType;
+  if ASize > 0 then
+    LDef.Size := ASize;
+  if AIsKey then
+    LDef.Attributes := LDef.Attributes + [faRequired];
+end;
+
+procedure TGraphQLDataSet.DefineFields;
+begin
+  // Override to call AddGraphQLField for each column
+end;
+
+function TGraphQLDataSet.BuildMutationRequests(const ADelta: TGraphQLDelta): TArray<TGraphQLMutationRequest>;
+var
+  LMutations: TArray<string>;
+  I:          Integer;
+begin
+  LMutations := BuildMutation(ADelta);
+  SetLength(Result, Length(LMutations));
+  for I := 0 to High(LMutations) do
+  begin
+    Result[I].Query     := LMutations[I];
+    Result[I].Variables := nil;
+  end;
+end;
+
+procedure TGraphQLDataSet.DoMutationApplied(const ADelta: TGraphQLDelta;
+  AMutationIndex: Integer; const AResponse: IGraphQLResponse);
+begin
+  // Default: nothing to write back
+end;
+
+procedure TGraphQLDataSet.CheckReady;
+begin
+  if FConnection = nil then
+    raise EGraphQLError.Create('TGraphQLDataSet: Connection is not assigned');
+  if FResponseExtractor = nil then
+    raise EGraphQLError.Create('TGraphQLDataSet: ResponseExtractor is not assigned');
+end;
+
+procedure TGraphQLDataSet.ResetLoadState;
+begin
+  FFetchedCount   := 0;
+  FCurrentCursor  := '';
+  FTotalItemCount := -1;
+end;
+
+// Rebuild field definitions from scratch so a reopen reflects the current
+// schema / Columns, and reset key-field tracking so DefineFields starts clean.
+procedure TGraphQLDataSet.RebuildFieldDefs;
+begin
+  FieldDefs.Clear;
+  FFieldGraphQLTypes.Clear;
+  FFieldLabels.Clear;
+  SetLength(FKeyFieldNames, 0);
+  DefineFields;
+end;
+
+procedure TGraphQLDataSet.PrepareOpen;
+begin
+  CheckReady;
+  ResetLoadState;
+  RebuildFieldDefs;
+
+  if FieldDefs.Count = 0 then
+    raise EGraphQLError.Create('TGraphQLDataSet.Open: No fields defined');
+end;
+
+procedure TGraphQLDataSet.LoadFieldDefs;
+begin
+  if Active then
+    raise EGraphQLError.Create('TGraphQLDataSet.LoadFieldDefs: close the dataset first');
+  if FConnection = nil then
+    raise EGraphQLError.Create('TGraphQLDataSet.LoadFieldDefs: Connection is not assigned');
+  RebuildFieldDefs;
+  if FieldDefs.Count = 0 then
+    raise EGraphQLError.Create('TGraphQLDataSet.LoadFieldDefs: No fields defined');
+end;
+
+function TGraphQLDataSet.BuildVariables(const ACursor: string): TJSONObject;
+begin
+  Result := nil;
+end;
+
+function TGraphQLDataSet.ExecutePage(const ACursor: string): IGraphQLResponse;
+var
+  LVars: TJSONObject;
+begin
+  FLastQuery := BuildQuery(ACursor);
+  LVars := BuildVariables(ACursor);
+  try
+    Result := FConnection.Execute(FLastQuery, LVars);
+  finally
+    LVars.Free;
+  end;
+  FLastResponse := Result;   // kept even when it has errors[], for inspection
+  if Result.HasErrors then
+    raise EGraphQLResponseError.Create(Result.ErrorMessage);
+end;
+
+procedure TGraphQLDataSet.LoadInitialData;
+var
+  LResponse: IGraphQLResponse;
+  LItems:    TJSONArray;
+begin
+  LResponse := ExecutePage('');
+
+  FCurrentCursor  := FResponseExtractor.ExtractCursor(LResponse.Data);
+  FTotalItemCount := FResponseExtractor.ExtractTotalCount(LResponse.Data);
+  LItems          := FResponseExtractor.ExtractItems(LResponse.Data);
+  try
+    if LItems <> nil then
+      DoPopulatePage(LItems);
+  finally
+    LItems.Free;
+  end;
+
+  First;
+end;
+
+// Open, Active := True, CreateDataSet and the form streaming of Active all end up
+// here, so they behave identically (TDataSet.Open itself is not virtual).
+procedure TGraphQLDataSet.OpenCursor(InfoQuery: Boolean);
+begin
+  if InfoQuery or (csDesigning in ComponentState) then
+  begin
+    inherited;
+    Exit;
+  end;
+
+  PrepareOpen;
+  try
+    inherited;
+  except
+    on E: Exception do
+      raise EGraphQLError.Create('TGraphQLDataSet.Open failed: ' + E.Message);
+  end;
+end;
+
+procedure TGraphQLDataSet.DoAfterOpen;
+var
+  LKeyName: string;
+  LKField:  TField;
+  LLabel:   TPair<string, string>;
+begin
+  if not (csDesigning in ComponentState) then
+  begin
+    // Propagate key-field metadata to TField.ProviderFlags for BuildDeltaRecord
+    for LKeyName in FKeyFieldNames do
+    begin
+      LKField := FindField(LKeyName);
+      if LKField <> nil then
+        LKField.ProviderFlags := LKField.ProviderFlags + [pfInKey];
+    end;
+
+    // Grid headers: FireDAC rebuilds FieldDefs when it opens, so labels are applied
+    // to the TFields directly rather than through TFieldDef.DisplayName.
+    for LLabel in FFieldLabels do
+    begin
+      LKField := FindField(LLabel.Key);
+      if LKField <> nil then
+        LKField.DisplayLabel := LLabel.Value;
+    end;
+
+    LoadInitialData;
+  end;
+  inherited;
+end;
+
+// Refresh reloads from the server in place: rows and pending changes are
+// discarded and the first page is fetched again. Running as InternalRefresh
+// makes TDBNavigator's Refresh button and any TDataSet.Refresh call behave the
+// same as calling Refresh on the component directly.
+procedure TGraphQLDataSet.ExecuteCommand(const ACommand: string;
+  const AArgs: array of const);
+var
+  LMaxErrors: Integer;
+begin
+  if SameText(ACommand, sApplyUpdatesDataSetCommand) then
+  begin
+    if Length(AArgs) = 1 then
+      LMaxErrors := AArgs[0].VInteger
+    else
+      LMaxErrors := -1;
+    ApplyUpdates(LMaxErrors);
+  end
+  else
+    inherited;
+end;
+
+procedure TGraphQLDataSet.InternalRefresh;
+begin
+  CheckReady;
+  EmptyDataSet;
+  ResetLoadState;
+  LoadInitialData;
+end;
+
+procedure TGraphQLDataSet.DoPopulatePage(AItems: TJSONArray);
+var
+  LItem:        TJSONValue;
+  LObj:         TJSONObject;
+  LField:       TField;
+  LMapper:      IGraphQLTypeMapper;
+  LValue:       TJSONValue;
+  LGraphQLType: string;
+  LWasReadOnly: Boolean;
+  LWasDSReadOnly: Boolean;
+  LWasNoInsert:   Boolean;
+begin
+  DisableControls;
+  // A read-only dataset (e.g. TGraphQLQuery) still has to accept rows from the server.
+  LWasDSReadOnly := UpdateOptions.ReadOnly;
+  if LWasDSReadOnly then
+    UpdateOptions.ReadOnly := False;
+  LWasNoInsert := not UpdateOptions.EnableInsert;   // e.g. a dataset that only allows updates
+  if LWasNoInsert then
+    UpdateOptions.EnableInsert := True;
+  try
+    for LItem in AItems do
+    begin
+      LObj := LItem as TJSONObject;
+      Append;
+      try
+        for LField in Fields do
+        begin
+          LValue := LObj.GetValue(LField.FieldName);
+          if (LValue = nil) or (LValue is TJSONNull) then
+            Continue;   // a new row's fields start out Null
+
+          if FFieldGraphQLTypes.TryGetValue(LField.FieldName, LGraphQLType) then
+            LMapper := FindTypeMapper(LGraphQLType)
+          else
+            LMapper := nil;
+
+          // Server data may fill read-only fields; only user edits are refused.
+          LWasReadOnly := LField.ReadOnly;
+          if LWasReadOnly then
+            LField.ReadOnly := False;
+          try
+            if (LValue is TJSONObject) or (LValue is TJSONArray) then
+              LField.AsString := LValue.ToJSON      // nested data is kept as JSON text
+            else if LMapper <> nil then
+              LField.Value := LMapper.JSONToVariant(LValue)
+            else
+              LField.AsString := LValue.Value;
+          finally
+            if LWasReadOnly then
+              LField.ReadOnly := True;
+          end;
+        end;
+        Post;
+      except
+        Cancel;
+        raise;
+      end;
+      // Server data is not a user change: take the freshly loaded row out of the
+      // CachedUpdates journal, leaving any pending user edits untouched.
+      if CachedUpdates then
+        GetRow.AcceptChanges;
+    end;
+    Inc(FFetchedCount, AItems.Count);
+    if Assigned(FOnFetchProgress) then
+      FOnFetchProgress(Self, FFetchedCount, FTotalItemCount);
+  finally
+    if LWasNoInsert then
+      UpdateOptions.EnableInsert := False;
+    if LWasDSReadOnly then
+      UpdateOptions.ReadOnly := True;
+    EnableControls;
+  end;
+end;
+
+procedure TGraphQLDataSet.FetchNextPage;
+var
+  LResponse: IGraphQLResponse;
+  LItems:    TJSONArray;
+begin
+  if FCurrentCursor = '' then
+    Exit;
+
+  LResponse      := ExecutePage(FCurrentCursor);
+
+  FCurrentCursor := FResponseExtractor.ExtractCursor(LResponse.Data);
+  LItems         := FResponseExtractor.ExtractItems(LResponse.Data);
+  try
+    if LItems <> nil then
+      DoPopulatePage(LItems);
+  finally
+    LItems.Free;
+  end;
+end;
+
+procedure TGraphQLDataSet.OpenAsync(AOnComplete: TGraphQLOpenEvent);
+var
+  LCallback:  TGraphQLOpenEvent;
+  LAfterOpen: TGraphQLOpenEvent;
+  LThread:    TThread;
+begin
+  LCallback  := AOnComplete;
+  LAfterOpen := FOnAfterOpen;
+  LThread    := TThread.CreateAnonymousThread(procedure
+  var
+    LError: string;
+  begin
+    LError := '';
+    try
+      Open;
+    except
+      on E: Exception do LError := E.Message;
+    end;
+    // Callbacks fire on the background thread — UI callers must marshal themselves
+    if Assigned(LCallback)  then LCallback(Self, LError);
+    if Assigned(LAfterOpen) then LAfterOpen(Self, LError);
+  end);
+  LThread.FreeOnTerminate := True;
+  LThread.Start;
+end;
+
+function TGraphQLDataSet.BuildDeltaRecord(ADeltaDS: TDataSet): TGraphQLDelta;
+var
+  LField:  TField;
+  LChange: TGraphQLFieldChange;
+begin
+  case ADeltaDS.UpdateStatus of
+    usInserted: Result.Operation := TGraphQLOperation.goInsert;
+    usModified: Result.Operation := TGraphQLOperation.goUpdate;
+    usDeleted:  Result.Operation := TGraphQLOperation.goDelete;
+  else
+    Result.Operation := TGraphQLOperation.goUpdate;
+  end;
+
+  SetLength(Result.KeyFields,    0);
+  SetLength(Result.FieldChanges, 0);
+
+  for LField in ADeltaDS.Fields do
+  begin
+    LChange.FieldName := LField.FieldName;
+    LChange.OldValue  := LField.OldValue;
+    LChange.NewValue  := LField.Value;
+
+    if pfInKey in LField.ProviderFlags then
+      Result.KeyFields := Result.KeyFields + [LChange]
+    else if not VarSameValue(LField.Value, LField.OldValue) then
+      Result.FieldChanges := Result.FieldChanges + [LChange];
+  end;
+end;
+
+function TGraphQLDataSet.ApplyUpdates(AMaxErrors: Integer): Integer;
+var
+  LSavedFilter: TFDUpdateRecordTypes;
+  LDelta:       TGraphQLDelta;
+  LRequests:    TArray<TGraphQLMutationRequest>;
+  I:            Integer;
+  LResponse:    IGraphQLResponse;
+  LErrorCount:  Integer;
+  LAction:      TGraphQLUpdateErrorAction;
+  LSucceeded:   Boolean;
+  LRowDone:     Boolean;
+  LDoneRows:    TList<TFDDatSRow>;
+  LRow:         TFDDatSRow;
+  LDeferred:    TObject;   // an exception from DoMutationApplied, raised once the rows are accepted
+begin
+  LErrorCount  := 0;
+  LDeferred    := nil;
+  LSavedFilter := FilterChanges;
+  LDoneRows    := TList<TFDDatSRow>.Create;
+  DisableControls;
+  try
+    FilterChanges := [rtModified, rtInserted, rtDeleted];
+    try
+      First;
+      while not EOF do
+      begin
+        LDelta     := BuildDeltaRecord(Self);
+        LRequests  := BuildMutationRequests(LDelta);
+        LRowDone   := True;
+
+        try
+          I := 0;
+          while I <= High(LRequests) do
+          begin
+            LSucceeded := False;
+            try
+              FLastQuery := LRequests[I].Query;   // LastQuery is the most recent text sent
+              LResponse := FConnection.Execute(LRequests[I].Query, LRequests[I].Variables);
+              if LResponse.HasErrors then
+                raise EGraphQLResponseError.Create(LResponse.ErrorMessage);
+              LSucceeded := True;
+            except
+              on E: Exception do
+              begin
+                Inc(LErrorCount);
+                LAction := TGraphQLUpdateErrorAction.uaSkip;
+                if Assigned(FOnUpdateError) then
+                  FOnUpdateError(Self, LDelta, I, E.Message, LAction);
+                case LAction of
+                  TGraphQLUpdateErrorAction.uaAbort: raise;
+                  TGraphQLUpdateErrorAction.uaRetry: { retry: don't Inc(I) };
+                  TGraphQLUpdateErrorAction.uaSkip:
+                  begin
+                    LRowDone := False;  // stays pending for the next ApplyUpdates
+                    Inc(I);
+                  end;
+                  TGraphQLUpdateErrorAction.uaIgnore: Inc(I);
+                end;
+                // Like FireDAC: a negative AMaxErrors means "never stop on errors"
+                if (AMaxErrors >= 0) and (LErrorCount > AMaxErrors) then
+                  raise EGraphQLError.CreateFmt(
+                    'ApplyUpdates exceeded MaxErrors (%d)', [AMaxErrors]);
+              end;
+            end;
+
+            // Outside the try: a failure while handling the result must not
+            // cause a mutation the server already accepted to be re-sent.
+            if LSucceeded then
+            begin
+              try
+                DoMutationApplied(LDelta, I, LResponse);
+              except
+                // The server already accepted this mutation. Finish the row and accept it, so the
+                // next ApplyUpdates cannot send it a second time; the error is raised at the end.
+                if LDeferred = nil then
+                  LDeferred := AcquireExceptionObject;
+              end;
+              Inc(I);
+            end;
+          end;
+        finally
+          for I := 0 to High(LRequests) do
+            LRequests[I].Variables.Free;
+        end;
+
+        if LRowDone then
+          LDoneRows.Add(GetRow);
+
+        Next;
+      end;
+    except
+      LDeferred.Free;   // another error is already on its way out
+      raise;
+    end;
+  finally
+    FilterChanges := LSavedFilter;
+    // Acknowledge only the rows the server accepted, so a partial failure does
+    // not cause them to be re-sent (and inserts duplicated) on the next call.
+    try
+      if LDoneRows.Count > 0 then
+      begin
+        for LRow in LDoneRows do
+          LRow.AcceptChanges;
+        UpdateCursorPos;
+        Resync([]);
+      end;
+    finally
+      LDoneRows.Free;
+      EnableControls;
+    end;
+  end;
+
+  if LDeferred <> nil then
+    raise LDeferred;   // the rows are accepted by now; surface the write-back problem
+  Result := LErrorCount;
+end;
+
+end.

@@ -1,0 +1,13 @@
+* text eol=crlf
+
+# Binary files must not be line-ending converted
+*.bmp binary
+*.res binary
+*.png binary
+*.ico binary
+*.jpg binary
+*.exe binary
+*.dll binary
+*.bpl binary
+*.dcp binary
+*.dcu binary

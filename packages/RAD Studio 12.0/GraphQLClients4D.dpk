@@ -1,0 +1,59 @@
+package GraphQLClients4D;
+
+{$R *.res}
+{$IFDEF IMPLICITBUILDING This IFDEF should not be used by users}
+{$ALIGN 8}
+{$ASSERTIONS ON}
+{$BOOLEVAL OFF}
+{$DEBUGINFO OFF}
+{$EXTENDEDSYNTAX ON}
+{$IMPORTEDDATA ON}
+{$IOCHECKS ON}
+{$LOCALSYMBOLS ON}
+{$LONGSTRINGS ON}
+{$OPENSTRINGS ON}
+{$OPTIMIZATION OFF}
+{$OVERFLOWCHECKS ON}
+{$RANGECHECKS ON}
+{$REFERENCEINFO ON}
+{$SAFEDIVIDE OFF}
+{$STACKFRAMES ON}
+{$TYPEDADDRESS OFF}
+{$VARSTRINGCHECKS ON}
+{$WRITEABLECONST OFF}
+{$MINENUMSIZE 1}
+{$IMAGEBASE $400000}
+{$DEFINE DEBUG}
+{$ENDIF IMPLICITBUILDING}
+{$DESCRIPTION 'GraphQLClients Package for Delphi'}
+{$IMPLICITBUILD ON}
+
+requires
+  rtl,
+  dbrtl,
+  FireDAC,
+  FireDACCommonDriver,
+  FireDACCommon;
+
+contains
+  GraphQL.Core.Connection in '..\..\Core\Source\GraphQL.Core.Connection.pas',
+  GraphQL.Core.DataSet in '..\..\Core\Source\GraphQL.Core.DataSet.pas',
+  GraphQL.Core.Delta in '..\..\Core\Source\GraphQL.Core.Delta.pas',
+  GraphQL.Core.Errors in '..\..\Core\Source\GraphQL.Core.Errors.pas',
+  GraphQL.Core.Extractor in '..\..\Core\Source\GraphQL.Core.Extractor.pas',
+  GraphQL.Core.Introspection in '..\..\Core\Source\GraphQL.Core.Introspection.pas',
+  GraphQL.Core.PathExtractor in '..\..\Core\Source\GraphQL.Core.PathExtractor.pas',
+  GraphQL.Core.QueryGenerator in '..\..\Core\Source\GraphQL.Core.QueryGenerator.pas',
+  GraphQL.Core.SelectionTree in '..\..\Core\Source\GraphQL.Core.SelectionTree.pas',
+  GraphQL.Core.Query in '..\..\Core\Source\GraphQL.Core.Query.pas',
+  GraphQL.Core.Response in '..\..\Core\Source\GraphQL.Core.Response.pas',
+  GraphQL.Core.Transport in '..\..\Core\Source\GraphQL.Core.Transport.pas',
+  GraphQL.Core.TypeMapper in '..\..\Core\Source\GraphQL.Core.TypeMapper.pas',
+  GraphQL.Monday.Connection in '..\..\Monday\Source\GraphQL.Monday.Connection.pas',
+  GraphQL.Monday.DataSet in '..\..\Monday\Source\GraphQL.Monday.DataSet.pas',
+  GraphQL.Monday.Errors in '..\..\Monday\Source\GraphQL.Monday.Errors.pas',
+  GraphQL.Monday.Extractor in '..\..\Monday\Source\GraphQL.Monday.Extractor.pas',
+  GraphQL.Monday.Schema in '..\..\Monday\Source\GraphQL.Monday.Schema.pas',
+  GraphQL.Monday.TypeMapper in '..\..\Monday\Source\GraphQL.Monday.TypeMapper.pas';
+
+end.
