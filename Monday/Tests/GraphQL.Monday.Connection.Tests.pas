@@ -46,6 +46,10 @@ type
     [Test]
     procedure Execute_SendsApiVersionHeader;
     [Test]
+    procedure ApiVersion_DefaultsTo202610;
+    [Test]
+    procedure Execute_429WithHtmlBody_IsStillARateLimit;
+    [Test]
     procedure Execute_429_AllRetries_RaisesRateLimitError;
     [Test]
     procedure Execute_429_AllRetries_CallsTransport3Times;
@@ -138,6 +142,18 @@ begin
   Assert.AreEqual(MONDAY_API_VERSION, FCapture.LastHeader('API-Version'));
 end;
 
+procedure TMondayConnectionTests.ApiVersion_DefaultsTo202610;
+begin
+  Assert.AreEqual('2026-10', FConn.ApiVersion);
+end;
+
+procedure TMondayConnectionTests.Execute_429WithHtmlBody_IsStillARateLimit;
+begin
+  FCapture.AddResponse('<html>Too Many Requests</html>', 429);
+  Assert.WillRaise(procedure begin FConn.Execute('{ id }'); end, EMondayRateLimitError);
+  Assert.AreEqual(3, FCapture.CallCount);
+end;
+
 procedure TMondayConnectionTests.Execute_429_AllRetries_RaisesRateLimitError;
 var
   LRaised: Boolean;
@@ -177,14 +193,14 @@ end;
 
 procedure TMondayConnectionTests.Connected_Default_BoardsIsEmpty;
 begin
-  Assert.AreEqual(0, Length(FConn.Boards));
+  Assert.AreEqual(0, Integer(Length(FConn.Boards)));
 end;
 
 procedure TMondayConnectionTests.Connected_True_NoToken_RemainsDisconnected;
 begin
   FConn.Connected := True;
   Assert.IsFalse(FConn.Connected);
-  Assert.AreEqual(0, Length(FConn.Boards));
+  Assert.AreEqual(0, Integer(Length(FConn.Boards)));
 end;
 
 procedure TMondayConnectionTests.Connected_True_ParsesBoardList;
@@ -194,7 +210,7 @@ begin
     '{"data":{"boards":[{"id":"111","name":"Alpha"},{"id":"222","name":"Beta"}]}}');
   FConn.Connected := True;
   Assert.IsTrue(FConn.Connected);
-  Assert.AreEqual(2, Length(FConn.Boards));
+  Assert.AreEqual(2, Integer(Length(FConn.Boards)));
   Assert.AreEqual(Int64(111), FConn.Boards[0].Id);
   Assert.AreEqual('Alpha',    FConn.Boards[0].Name);
   Assert.AreEqual(Int64(222), FConn.Boards[1].Id);
@@ -209,7 +225,7 @@ begin
   FConn.Connected := True;
   FConn.Connected := False;
   Assert.IsFalse(FConn.Connected);
-  Assert.AreEqual(0, Length(FConn.Boards));
+  Assert.AreEqual(0, Integer(Length(FConn.Boards)));
 end;
 
 procedure TMondayConnectionTests.SetApiToken_WhenConnected_Disconnects;
@@ -221,7 +237,7 @@ begin
   Assert.IsTrue(FConn.Connected);
   FConn.ApiToken := 'token-two';
   Assert.IsFalse(FConn.Connected);
-  Assert.AreEqual(0, Length(FConn.Boards));
+  Assert.AreEqual(0, Integer(Length(FConn.Boards)));
 end;
 
 initialization

@@ -77,7 +77,7 @@ begin
     MakeRaw('{"errors":[{"message":"Board not found","path":["boards"]}]}'));
 
   Assert.IsTrue(LResp.HasErrors);
-  Assert.AreEqual(1, Length(LResp.Errors));
+  Assert.AreEqual(1, Integer(Length(LResp.Errors)));
   Assert.AreEqual('Board not found', LResp.Errors[0].Message);
 end;
 

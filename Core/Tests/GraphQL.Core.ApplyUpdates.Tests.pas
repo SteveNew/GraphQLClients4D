@@ -373,7 +373,7 @@ begin
   FDataSet.FieldByName('name').AsString := 'Bob';
   FDataSet.Post;
   FDataSet.ApplyUpdates(0);
-  Assert.AreEqual(1, Length(FDataSet.LastDelta.FieldChanges));
+  Assert.AreEqual(1, Integer(Length(FDataSet.LastDelta.FieldChanges)));
   Assert.AreEqual('name', FDataSet.LastDelta.FieldChanges[0].FieldName);
   Assert.AreEqual('Bob', string(FDataSet.LastDelta.FieldChanges[0].NewValue));
 end;

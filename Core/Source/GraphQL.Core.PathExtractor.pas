@@ -16,7 +16,7 @@ unit GraphQL.Core.PathExtractor;
 interface
 
 uses
-  System.SysUtils, System.JSON,
+  System.SysUtils, System.JSON, System.Generics.Collections,
   GraphQL.Core.Extractor;
 
 type

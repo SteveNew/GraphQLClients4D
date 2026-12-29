@@ -4,7 +4,7 @@
  * Copyright (c) 2026 Steffen Nyeland/FixedByCode
  * Licensed under the MIT License — see LICENSE in the repository root.
  *
- * TMondayDataSet — TGraphQLDataSet for monday.com boards with dynamic fields, ViewId, and FilterRules.
+ * TMondayDataSet — TGraphQLDataSet for monday.com boards with dynamic fields and FilterRules.
  *}
 
 unit GraphQL.Monday.DataSet;
@@ -16,6 +16,7 @@ interface
 uses
   System.Classes, System.SysUtils, System.JSON, System.Variants,
   Data.DB,
+  GraphQL.Core.Connection,
   GraphQL.Core.DataSet,
   GraphQL.Core.Delta,
   GraphQL.Core.Response,
@@ -57,7 +58,6 @@ type
   TMondayDataSet = class(TGraphQLDataSet)
   private
     FBoardId:     Int64;
-    FViewId:      Int64;
     FAutoFetchAll: Boolean;
     FSchema:      TMondayBoardSchema;
     FFilterRules: TMondayFilterRules;
@@ -78,6 +78,7 @@ type
     // (plain string for text/numbers, objects for status/date/checkbox/...).
     function  BuildColumnValue(const AColumnId: string; const AValue: Variant): TJSONValue;
   protected
+    procedure SetConnection(AValue: TGraphQLConnection); override;
     procedure DefineFields; override;
     procedure PrepareOpen; override;
     procedure LoadInitialData; override;
@@ -103,7 +104,6 @@ type
   published
     property Connection:   TMondayConnection  read GetMondayConnection write SetMondayConnection;
     property BoardId:      Int64              read FBoardId      write FBoardId      default 0;
-    property ViewId:       Int64              read FViewId       write FViewId       default 0;
     property FilterRules:  TMondayFilterRules read FFilterRules;
     property AutoFetchAll: Boolean            read FAutoFetchAll write FAutoFetchAll default False;
     // Column ids or titles to include (empty = all). Titles are matched case-insensitively
@@ -120,7 +120,6 @@ type
 implementation
 
 uses
-  GraphQL.Core.Connection,
   GraphQL.Core.Errors,
   GraphQL.Monday.TypeMapper;
 
@@ -177,7 +176,8 @@ begin
     LRule := Items[I];
     if LRule.Operator in [TMondayFilterOperator.foIsEmpty,
                            TMondayFilterOperator.foIsNotEmpty] then
-      LRules[I] := Format('{column_id:%s,operator:%s}',
+      // compare_value is non-null in monday's schema, so these two send an empty list
+      LRules[I] := Format('{column_id:%s,compare_value:[],operator:%s}',
                           [GraphQLStringLiteral(LRule.ColumnId), OPERATOR_NAMES[LRule.Operator]])
     else
     begin
@@ -254,10 +254,18 @@ end;
 
 procedure TMondayDataSet.SetMondayConnection(AValue: TMondayConnection);
 begin
-  FConnection := AValue;
+  SetConnection(AValue);
+end;
+
+// Also runs when the connection is freed, so the schema cache never outlives it
+procedure TMondayDataSet.SetConnection(AValue: TGraphQLConnection);
+begin
+  if AValue = FConnection then
+    Exit;
+  inherited;
   FreeAndNil(FSchema);
   if AValue <> nil then
-    FSchema := TMondayBoardSchema.Create(AValue);
+    FSchema := TMondayBoardSchema.Create(AValue as TMondayConnection);
 end;
 
 function TMondayDataSet.EffectiveSchemaMaxAge: Integer;
@@ -365,7 +373,10 @@ begin
   begin
     if LCol.Id = 'name' then Continue;
     if ColumnsFilterActive and (FResolvedColumns.IndexOf(LCol.Id) < 0) then Continue;
-    if LCol.FieldType = ftWideString then LSize := 255 else LSize := 0;
+    // Status labels are short; text, long text, dropdown, people and the rest are not
+    if LCol.FieldType <> ftWideString then LSize := 0
+    else if LCol.ColumnType = 'status' then LSize := 255
+    else LSize := 4000;
     if FUseColumnTitles then LLabel := LCol.Title else LLabel := '';
     AddGraphQLField(LCol.Id, LCol.ColumnType, LCol.FieldType, LSize, False, LLabel);
   end;
@@ -375,8 +386,6 @@ var
   LParts: TArray<string>;
 begin
   LParts := [];
-  if FViewId <> 0 then
-    LParts := LParts + [Format('view_id:%d', [FViewId])];
   if FFilterRules.Count > 0 then
     LParts := LParts + ['rules:' + FFilterRules.ToGraphQL(FSchema, FBoardId)];
   if Length(LParts) = 0 then

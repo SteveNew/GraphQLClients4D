@@ -50,7 +50,7 @@ type
                                     AOperation: TGraphQLOperation): TJSONObject;
     procedure ApplyWritePermissions;
     procedure EnsureExtractor;
-    procedure InferFieldDefs(AItems: TJSONArray);
+    procedure InferFieldDefs(AItems: TJSONArray; AHasMorePages: Boolean);
     procedure FieldDefsFromPersistentFields;
   protected
     procedure PrepareOpen; override;
@@ -268,7 +268,11 @@ begin
     ftSmallint, ftInteger, ftWord, ftShortint, ftByte, ftLargeint, ftAutoInc, ftLongWord:
       Result := TJSONNumber.Create(Int64(AValue));
     ftFloat, ftSingle, ftExtended, ftCurrency, ftBCD, ftFMTBcd:
-      Result := TJSONNumber.Create(Double(AValue));
+      // Whole numbers go out as 7, not 7.0: an Int variable refuses a fraction part
+      if (Frac(Double(AValue)) = 0) and (Abs(Double(AValue)) < 9007199254740992.0) then
+        Result := TJSONNumber.Create(Int64(Trunc(Double(AValue))))
+      else
+        Result := TJSONNumber.Create(Double(AValue));
     ftBoolean:
       Result := TJSONBool.Create(Boolean(AValue));
     ftDate:
@@ -426,7 +430,7 @@ begin
         LField.ReadOnly := False;
         try
           if (LValue is TJSONObject) or (LValue is TJSONArray) then
-            LField.AsString := LValue.ToJSON
+            LField.AsString := LValue.ToJSON([TJSONAncestor.TJSONOutputOption.EncodeBelow32])
           else
             LField.AsString := LValue.Value;
         finally
@@ -511,7 +515,7 @@ begin
   LItems := ResponseExtractor.ExtractItems(FFirstPage.Data);
   try
     if (LItems <> nil) and (LItems.Count > 0) then
-      InferFieldDefs(LItems);
+      InferFieldDefs(LItems, ResponseExtractor.ExtractCursor(FFirstPage.Data) <> '');
   finally
     LItems.Free;
   end;
@@ -532,8 +536,10 @@ type
 // Derives FieldDefs from the keys of the rows on the first page: whole numbers become
 // integer fields, other numbers float, booleans boolean, objects/arrays JSON text, and
 // everything else (and mixed columns) Unicode text. Keys that only appear on later pages
-// are not picked up.
-procedure TGraphQLQuery.InferFieldDefs(AItems: TJSONArray);
+// are not picked up. Because later values are unknown, text fields get the largest string
+// size, and when there are more pages whole numbers (except "id") become float fields, so
+// that a fraction further down still loads.
+procedure TGraphQLQuery.InferFieldDefs(AItems: TJSONArray; AHasMorePages: Boolean);
 const
   MAX_STRING_FIELD = 4000;
 var
@@ -545,7 +551,6 @@ var
   LName:  string;
   LValue: TJSONValue;
   LInt:   Int64;
-  LSize:  Integer;
 begin
   LOrder := TList<string>.Create;
   LStats := TDictionary<string, TInferStat>.Create;
@@ -594,11 +599,10 @@ begin
         AddGraphQLField(LName, 'JSON', ftWideMemo)
       else if LStat.HasString or (LStat.HasBool and (LStat.HasInt or LStat.HasFloat)) then
       begin
-        LSize := Max(255, LStat.MaxLen * 2);
-        if LSize > MAX_STRING_FIELD then
+        if LStat.MaxLen * 2 > MAX_STRING_FIELD then
           AddGraphQLField(LName, 'String', ftWideMemo)
         else
-          AddGraphQLField(LName, 'String', ftWideString, LSize);
+          AddGraphQLField(LName, 'String', ftWideString, MAX_STRING_FIELD);
       end
       else if LStat.HasBool then
         AddGraphQLField(LName, 'Boolean', ftBoolean)
@@ -606,13 +610,18 @@ begin
         AddGraphQLField(LName, 'Float', ftFloat)
       else if LStat.HasInt then
       begin
-        if LStat.Fits32 then
-          AddGraphQLField(LName, 'Int', ftInteger)
+        if not LStat.Fits32 then
+          AddGraphQLField(LName, 'BigInt', ftLargeint)
+        // (a persistent integer field keeps its type: FireDAC refuses to open with another)
+        else if AHasMorePages and not SameText(LName, 'id') and not
+                ((FindField(LName) <> nil) and (FindField(LName).DataType in
+                  [ftSmallint, ftInteger, ftWord, ftShortint, ftByte, ftLargeint])) then
+          AddGraphQLField(LName, 'Float', ftFloat)
         else
-          AddGraphQLField(LName, 'BigInt', ftLargeint);
+          AddGraphQLField(LName, 'Int', ftInteger);
       end
       else
-        AddGraphQLField(LName, 'String', ftWideString, 255);   // only nulls seen
+        AddGraphQLField(LName, 'String', ftWideString, MAX_STRING_FIELD);   // only nulls seen
     end;
   finally
     LStats.Free;

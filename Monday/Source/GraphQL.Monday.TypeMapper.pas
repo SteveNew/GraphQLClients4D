@@ -58,7 +58,8 @@ begin
     Result := Null;
     Exit;
   end;
-  LParts := AValue.Value.Split(['-']);
+  // A date column with a time reads "2026-12-29 14:00"; the field holds the date
+  LParts := AValue.Value.Split([' '])[0].Split(['-']);
   if (Length(LParts) = 3)
     and TryStrToInt(LParts[0], LYear)
     and TryStrToInt(LParts[1], LMonth)

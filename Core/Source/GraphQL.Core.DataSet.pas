@@ -58,21 +58,30 @@ type
     FOnFetchProgress:   TGraphQLFetchProgressEvent;
 
     // Hide inapplicable TFDMemTable published properties
+    // (never used by design, so the "private symbol never used" hint is switched off)
+    {$HINTS OFF}
     property FileName;
     property LocalSQL;
     property FetchOptions;
     property ResourceOptions;
     property FormatOptions;
+    {$HINTS ON}
 
     procedure CheckReady;
     procedure ResetLoadState;
     procedure RebuildFieldDefs;
     procedure DoPopulatePage(AItems: TJSONArray);
     function  BuildDeltaRecord(ADeltaDS: TDataSet): TGraphQLDelta;
+    procedure CheckConnection;
 
   protected
     FConnection: TGraphQLConnection;
     FPageSize:   Integer;
+
+    // Assigns Connection and asks to be told when it is freed. Vendors override it to keep
+    // their own per-connection objects in step.
+    procedure SetConnection(AValue: TGraphQLConnection); virtual;
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
 
     procedure DefineFields; virtual;
     // Validates connection/extractor, resets paging state and rebuilds FieldDefs.
@@ -133,7 +142,7 @@ type
     property LastResponse:    IGraphQLResponse read FLastResponse;
 
   published
-    property Connection:    TGraphQLConnection     read FConnection    write FConnection;
+    property Connection:    TGraphQLConnection     read FConnection    write SetConnection;
     property PageSize:      Integer                read FPageSize      write FPageSize    default 100;
     property OnAfterOpen:   TGraphQLOpenEvent      read FOnAfterOpen   write FOnAfterOpen;
     property OnUpdateError: TGraphQLUpdateErrorEvent
@@ -173,6 +182,30 @@ begin
   FFieldLabels.Free;
   FFieldGraphQLTypes.Free;
   inherited;
+end;
+
+procedure TGraphQLDataSet.SetConnection(AValue: TGraphQLConnection);
+begin
+  if AValue = FConnection then
+    Exit;
+  if FConnection <> nil then
+    FConnection.RemoveFreeNotification(Self);
+  FConnection := AValue;
+  if FConnection <> nil then
+    FConnection.FreeNotification(Self);
+end;
+
+procedure TGraphQLDataSet.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited;
+  if (Operation = opRemove) and (AComponent = FConnection) then
+    SetConnection(nil);
+end;
+
+procedure TGraphQLDataSet.CheckConnection;
+begin
+  if FConnection = nil then
+    raise EGraphQLError.Create('TGraphQLDataSet: Connection is not assigned');
 end;
 
 procedure TGraphQLDataSet.AddGraphQLField(const AFieldName, AGraphQLType: string;
@@ -283,6 +316,7 @@ function TGraphQLDataSet.ExecutePage(const ACursor: string): IGraphQLResponse;
 var
   LVars: TJSONObject;
 begin
+  CheckConnection;
   FLastQuery := BuildQuery(ACursor);
   LVars := BuildVariables(ACursor);
   try
@@ -352,6 +386,12 @@ begin
 
     // Grid headers: FireDAC rebuilds FieldDefs when it opens, so labels are applied
     // to the TFields directly rather than through TFieldDef.DisplayName.
+    // Large string fields would otherwise make grid columns thousands of characters wide
+    for LKField in Fields do
+      if (LKField.LifeCycle = lcAutomatic) and (LKField.DataType in [ftString, ftWideString]) and
+         (LKField.DisplayWidth > 255) then
+        LKField.DisplayWidth := 255;
+
     for LLabel in FFieldLabels do
     begin
       LKField := FindField(LLabel.Key);
@@ -404,6 +444,7 @@ var
   LWasReadOnly: Boolean;
   LWasDSReadOnly: Boolean;
   LWasNoInsert:   Boolean;
+  LText:          string;
 begin
   DisableControls;
   // A read-only dataset (e.g. TGraphQLQuery) still has to accept rows from the server.
@@ -435,12 +476,25 @@ begin
           if LWasReadOnly then
             LField.ReadOnly := False;
           try
+            // Nested data is kept as JSON text, with non-ASCII characters left readable
             if (LValue is TJSONObject) or (LValue is TJSONArray) then
-              LField.AsString := LValue.ToJSON      // nested data is kept as JSON text
-            else if LMapper <> nil then
+              LText := LValue.ToJSON([TJSONAncestor.TJSONOutputOption.EncodeBelow32])
+            else
+              LText := LValue.Value;
+
+            // A string field cuts what does not fit without saying so, and an edit of that row
+            // would then write the shortened text back to the server
+            if (LField.DataType in [ftString, ftWideString, ftFixedChar, ftFixedWideChar]) and
+               (Length(LText) > LField.Size) then
+              raise EGraphQLError.CreateFmt(
+                'Field "%s" holds %d characters, but the value from the server has %d. ' +
+                'Enlarge or remove the persistent field.',
+                [LField.FieldName, LField.Size, Length(LText)]);
+
+            if (LMapper <> nil) and not ((LValue is TJSONObject) or (LValue is TJSONArray)) then
               LField.Value := LMapper.JSONToVariant(LValue)
             else
-              LField.AsString := LValue.Value;
+              LField.AsString := LText;
           finally
             if LWasReadOnly then
               LField.ReadOnly := True;
@@ -558,6 +612,7 @@ var
   LRow:         TFDDatSRow;
   LDeferred:    TObject;   // an exception from DoMutationApplied, raised once the rows are accepted
 begin
+  CheckConnection;
   LErrorCount  := 0;
   LDeferred    := nil;
   LSavedFilter := FilterChanges;

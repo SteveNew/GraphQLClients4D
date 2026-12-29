@@ -60,16 +60,6 @@ begin
 end;
 ```
 
-### Filter by board view
-
-```pascal
-FDS.BoardId := 1234567890;
-FDS.ViewId  := 9876543210;  // only items visible in this saved view
-FDS.Open;
-```
-
-When `ViewId` is set the generated query includes `query_params:{view_id:…}` and omits `items_count` (the board total is not meaningful when a view filter is active, so `TotalItemCount` returns `-1`).
-
 ### Filter by column rules
 
 ```pascal
@@ -101,7 +91,7 @@ end;
 FDS.Open;
 ```
 
-`FilterRules` maps to monday.com's `query_params.rules` argument. `ViewId` and `FilterRules` can be combined — both are emitted inside a single `query_params:{view_id:…,rules:[…]}`. When any filter is active, `items_count` is omitted and `TotalItemCount` returns `-1`.
+`FilterRules` maps to monday.com's `query_params.rules` argument. When a filter is active, `items_count` is omitted and `TotalItemCount` returns `-1`.
 
 `FilterRules` is a `TOwnedCollection` and is editable in the Object Inspector at design time.
 
@@ -121,7 +111,7 @@ end;
 FDS.Open;
 ```
 
-Combine with other rules or with `ViewId` using the same `FilterRules` collection. Group IDs are visible in the monday.com board URL and via the Groups API. `TotalItemCount` returns `-1` when any filter rule is active.
+Combine with other rules using the same `FilterRules` collection. Group IDs are visible in the monday.com board URL and via the Groups API. `TotalItemCount` returns `-1` when any filter rule is active.
 
 ### Fetch all pages
 
@@ -272,6 +262,8 @@ Set `DBGrid.DefaultDrawing := False`. A label that contains an emoji (such as `C
 
 Right-click `TMondayDataSet` → **Load fields from board** (needs a connected `Connection` and a `BoardId`), then open the Fields Editor and choose **Add all fields** (or just the ones you want). The persistent fields bind by name when the dataset opens, so you can set `DisplayLabel`, `DisplayFormat` or `Visible` on them and drop columns you do not need. Re-run the verb after the board's columns change.
 
+**Text field sizes.** monday.com status and item name fields hold 255 characters, all other text columns 4000, and `TGraphQLQuery` infers text fields at 4000 (longer on the first page becomes a memo). Grid columns are not made wider than 255 characters. A value from the server that does not fit its field raises `EGraphQLError` naming the field, rather than being cut and later written back shortened. If a persistent field raises this, enlarge its `Size` or delete it and add it again.
+
 **Field names and captions.** The field name is always the column id (`FieldByName('status')`, write-back and filters all use it). With `UseColumnTitles = True` (the default) each field's `DisplayLabel` — the grid header — is the column title, and the item name field uses the board's own title for its name column. Set `UseColumnTitles := False` to keep the raw ids as captions.
 
 ### Progress, refresh and `Open`
@@ -283,7 +275,7 @@ begin
 end;
 ```
 
-`OnFetchProgress` fires after every page is loaded — the first page on `Open`, each `FetchNextPage`, and every page of an `AutoFetchAll` fetch. `ATotalItems` is `-1` when a `ViewId` or any `FilterRules` is active.
+`OnFetchProgress` fires after every page is loaded — the first page on `Open`, each `FetchNextPage`, and every page of an `AutoFetchAll` fetch. `ATotalItems` is `-1` when any `FilterRules` is active.
 
 `Open`, `Active := True` and a streamed `Active = True` all behave identically and fetch the first page. `Refresh` reloads **in place**: current rows and any pending cached updates are discarded and the first page (all pages with `AutoFetchAll`) is fetched again. It works the same whether you call `FDS.Refresh` or a `TDBNavigator` Refresh button does. `Refresh` does not re-read the board's column schema or rebuild the fields; call `Close` then `Open` after changing `Columns`, or after a board's columns change.
 
@@ -364,13 +356,15 @@ Open `Examples\Examples.groupproj` in the IDE (or build either project with MSBu
 |---|---|---|
 | `ApiToken` | `string` | monday.com API v2 personal access token |
 | `Connected` | `Boolean` | When set to `True`, fetches the accessible board list; setting `ApiToken` while connected drops the connection |
-| `ApiVersion` | `string` | Value of the `API-Version` header (default `2024-01`) |
+| `ApiVersion` | `string` | Value of the `API-Version` header (default `2026-10`) |
 | `SchemaMaxAgeMinutes` | `Integer` | Default board-schema cache lifetime for datasets on this connection; `0` = never expire (default) |
 | `Timeout` | `Integer` | HTTP timeout in milliseconds (default 30 000) |
 | `Boards` | `TArray<TMondayBoardInfo>` | Read-only list of boards populated when `Connected := True`; each entry has `Id: Int64` and `Name: string` |
 | `ComplexityBudgetUsed` | `Integer` | Complexity points consumed by the last call |
 
 `TMondayConnection` automatically retries on HTTP 429 (1 s then 2 s back-off) before raising `EMondayRateLimitError`.
+
+Any other HTTP status of 300 or higher raises `EGraphQLNetworkError`, unless the body carries a GraphQL `errors[]` array, which is reported as usual.
 
 Setting `Connected := True` with no token is a silent no-op. Assigning a new `ApiToken` while connected automatically sets `Connected := False` and clears `Boards`; set `Connected := True` again to reconnect with the new token. Assigning an empty `ApiToken` stops the `Authorization` header from being sent.
 
@@ -382,7 +376,6 @@ Setting `Connected := True` with no token is a silent no-op. Assigning a new `Ap
 |---|---|---|
 | `Connection` | `TMondayConnection` | The connection component |
 | `BoardId` | `Int64` | monday.com board ID — shows as a named dropdown in the Object Inspector when the connection is connected |
-| `ViewId` | `Int64` | Optional board view ID; when set, `items_page` is filtered to items visible in that view. `TotalItemCount` returns `-1` when a view is active (board total is not meaningful for a filtered view). |
 | `FilterRules` | `TMondayFilterRules` | Collection of column filter rules mapped to `query_params.rules`. Each item has `ColumnId`, `CompareValue` (comma-delimited for multi-value operators), and `Operator` (`foAnyOf`, `foNotAnyOf`, `foIsEmpty`, `foIsNotEmpty`, `foGreaterThan`, `foLowerThan`, `foContainsText`, `foNotContainsText`). Editable at design time (`ColumnId` offers a `Title (id)` dropdown; `CompareValue` offers the status labels when the column is a status column) and in code. |
 | `AutoFetchAll` | `Boolean` | When `True`, `Open` (and `Refresh`) fetch all pages before returning |
 | `PageSize` | `Integer` | Items requested per page (default 100) |
@@ -395,7 +388,7 @@ Setting `Connected := True` with no token is a silent no-op. Assigning a new `Ap
 | `Schema` | `TMondayBoardSchema` | Read-only access to the cached board schema. `GetColumnType(BoardId, ColumnId)` returns the column type string. `FindStatusIndex(BoardId, ColumnId, 'Label')` and `GetStatusLabels(BoardId, ColumnId)` expose the status label→index map for advanced use (e.g. building mutation values). Not needed for `FilterRules` — label text is resolved automatically. |
 | `ResponseExtractor` | `IGraphQLResponseExtractor` | Inject a custom extractor (auto-created if nil) |
 | `CurrentCursor` | `string` | Pagination cursor from the last fetched page (empty when done) |
-| `TotalItemCount` | `Integer` | Public, read-only. Board item count; `-1` when unknown or when a `ViewId` / `FilterRules` is active |
+| `TotalItemCount` | `Integer` | Public, read-only. Board item count; `-1` when unknown or when `FilterRules` is active |
 | `FetchedCount` | `Integer` | Public, read-only. Items loaded so far |
 | `LastQuery` | `string` | Public, read-only. The most recent query sent — handy for debugging |
 

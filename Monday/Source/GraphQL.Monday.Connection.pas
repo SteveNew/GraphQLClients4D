@@ -15,11 +15,12 @@ uses
   System.Classes, System.SysUtils, System.JSON,
   GraphQL.Core.Connection,
   GraphQL.Core.Response,
+  GraphQL.Core.Transport,
   GraphQL.Monday.Errors;
 
 const
   MONDAY_ENDPOINT    = 'https://api.monday.com/v2';
-  MONDAY_API_VERSION = '2024-01';
+  MONDAY_API_VERSION = '2026-10';
 
 type
   TMondayBoardInfo = record
@@ -40,6 +41,7 @@ type
     procedure UpdateComplexity(const AResponse: IGraphQLResponse);
   protected
     function RetryDelayMs(AAttempt: Integer): Integer; virtual;
+    function ParseResponse(const ARaw: TGraphQLRawResponse): IGraphQLResponse; override;
   public
     constructor Create(AOwner: TComponent); override;
     function Execute(const AQuery: string;
@@ -119,6 +121,18 @@ end;
 function TMondayConnection.RetryDelayMs(AAttempt: Integer): Integer;
 begin
   Result := 1000 * (1 shl (AAttempt - 1));  // 1s, 2s
+end;
+
+// A 429 is handled by the retry loop in Execute, whatever its body is (it may be HTML)
+function TMondayConnection.ParseResponse(const ARaw: TGraphQLRawResponse): IGraphQLResponse;
+var
+  LRaw: TGraphQLRawResponse;
+begin
+  if ARaw.StatusCode <> 429 then
+    Exit(inherited ParseResponse(ARaw));
+  LRaw      := ARaw;
+  LRaw.Body := '{}';
+  Result    := ParseGraphQLResponse(LRaw);
 end;
 
 procedure TMondayConnection.UpdateComplexity(const AResponse: IGraphQLResponse);

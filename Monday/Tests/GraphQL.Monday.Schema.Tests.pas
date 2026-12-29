@@ -164,7 +164,7 @@ end;
 
 procedure TMondaySchemaTests.GetColumns_ValidBoard_ReturnsThreeColumns;
 begin
-  Assert.AreEqual(3, Length(FSchema.GetColumns(BOARD_ID)));
+  Assert.AreEqual(3, Integer(Length(FSchema.GetColumns(BOARD_ID))));
 end;
 
 procedure TMondaySchemaTests.GetColumns_ValidBoard_MapsNameColumnToString;
@@ -234,7 +234,7 @@ begin
   LEmptyTransport := TMockTransport.Create(
     '{"data":{"boards":[{"columns":[],"items_count":0}]}}');
   FConn.Transport := LEmptyTransport;
-  Assert.AreEqual(0, Length(FSchema.GetColumns(BOARD_ID + 1)));
+  Assert.AreEqual(0, Integer(Length(FSchema.GetColumns(BOARD_ID + 1))));
 end;
 
 procedure TMondaySchemaTests.GetColumnType_StatusColumn_ReturnsStatus;

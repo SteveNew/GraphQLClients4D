@@ -261,7 +261,7 @@ begin
   Assert.AreEqual('Mutation', FSchema.MutationTypeName);
   Assert.IsTrue(FSchema.FindType('Country', LType));
   Assert.AreEqual(Ord(tkObject), Ord(LType.Kind));
-  Assert.AreEqual(7, Length(LType.Fields));
+  Assert.AreEqual(7, Integer(Length(LType.Fields)));
   Assert.IsFalse(FSchema.FindType('NoSuchType', LType));
 end;
 
@@ -288,7 +288,7 @@ var
 begin
   FSchema.FindType('Query', LQuery);
   LQuery.FindField('continent', LField);
-  Assert.AreEqual(1, Length(LField.Args));
+  Assert.AreEqual(1, Integer(Length(LField.Args)));
   Assert.AreEqual('code', LField.Args[0].Name);
   Assert.AreEqual('ID!', LField.Args[0].TypeRef.Display);
   Assert.IsTrue(LField.Args[0].IsRequired);
@@ -318,17 +318,17 @@ var
   LType: TGraphQLTypeInfo;
 begin
   FSchema.FindType('CountryKind', LType);
-  Assert.AreEqual(2, Length(LType.EnumValues));
+  Assert.AreEqual(2, Integer(Length(LType.EnumValues)));
   Assert.AreEqual('SOVEREIGN', LType.EnumValues[0]);
   FSchema.FindType('CreatePostInput', LType);
-  Assert.AreEqual(2, Length(LType.InputFields));
+  Assert.AreEqual(2, Integer(Length(LType.InputFields)));
   Assert.AreEqual('title', LType.InputFields[0].Name);
 end;
 
 procedure TIntrospectionTests.RootFields_QueryAndMutation;
 begin
-  Assert.AreEqual(4, Length(FSchema.RootFields(False)));
-  Assert.AreEqual(1, Length(FSchema.RootFields(True)));
+  Assert.AreEqual(4, Integer(Length(FSchema.RootFields(False))));
+  Assert.AreEqual(1, Integer(Length(FSchema.RootFields(True))));
   Assert.AreEqual('createPost', FSchema.RootFields(True)[0].Name);
 end;
 
@@ -342,7 +342,7 @@ begin
   try
     LSchema.LoadFromData(LData);
     Assert.AreEqual('', LSchema.MutationTypeName);
-    Assert.AreEqual(0, Length(LSchema.RootFields(True)));
+    Assert.AreEqual(0, Integer(Length(LSchema.RootFields(True))));
   finally
     LSchema.Free;
     LData.Free;
@@ -529,7 +529,7 @@ begin
     AddChild('items').AddChild('id');
   end;
   TGraphQLQueryGenerator.Generate(FSchema, rkQuery, FRoot, FResult);
-  Assert.AreEqual(1, Length(FResult.Text.Split(['$x:'])) - 1, FResult.Text);
+  Assert.AreEqual(1, Integer(Length(FResult.Text.Split(['$x:']))) - 1, FResult.Text);
 end;
 
 procedure TQueryGeneratorTests.UnknownField_Raises;
@@ -637,12 +637,12 @@ end;
 
 procedure TSelectionTreeTests.Roots_AreQueryAndMutationWithTheirRootFields;
 begin
-  Assert.AreEqual(2, FTree.Roots.Count);
+  Assert.AreEqual(2, Integer(FTree.Roots.Count));
   Assert.IsTrue(FTree.Roots[0].IsKind);
   Assert.AreEqual(Ord(rkQuery), Ord(FTree.Roots[0].Kind));
-  Assert.AreEqual(4, FTree.Roots[0].Children.Count);
+  Assert.AreEqual(4, Integer(FTree.Roots[0].Children.Count));
   Assert.AreEqual(Ord(rkMutation), Ord(FTree.Roots[1].Kind));
-  Assert.AreEqual(1, FTree.Roots[1].Children.Count);
+  Assert.AreEqual(1, Integer(FTree.Roots[1].Children.Count));
   Assert.AreEqual(Ord(rkMutation), Ord(FTree.Roots[1].Children[0].Kind), 'children inherit the kind');
 end;
 
@@ -653,20 +653,20 @@ var
 begin
   LNode  := Root('continent');
   Assert.IsTrue(LNode.IsComposite);
-  Assert.AreEqual(0, LNode.Children.Count, 'nothing is loaded before it is expanded');
+  Assert.AreEqual(0, Integer(LNode.Children.Count), 'nothing is loaded before it is expanded');
   LAdded := FTree.Expand(LNode);
-  Assert.AreEqual(3, Length(LAdded));
-  Assert.AreEqual(3, LNode.Children.Count);
+  Assert.AreEqual(3, Integer(Length(LAdded)));
+  Assert.AreEqual(3, Integer(LNode.Children.Count));
   Assert.IsTrue(LNode.Expanded);
-  Assert.AreEqual(0, Length(FTree.Expand(LNode)), 'a second Expand adds nothing');
-  Assert.AreEqual(3, LNode.Children.Count);
+  Assert.AreEqual(0, Integer(Length(FTree.Expand(LNode))), 'a second Expand adds nothing');
+  Assert.AreEqual(3, Integer(LNode.Children.Count));
 end;
 
 procedure TSelectionTreeTests.Expand_ScalarAndKindNodes_AddNothing;
 begin
-  Assert.AreEqual(0, Length(FTree.Expand(Kid(Root('continent'), 'name'))));
-  Assert.AreEqual(0, Length(FTree.Expand(FTree.Roots[0])));
-  Assert.AreEqual(0, Length(FTree.Expand(nil)));
+  Assert.AreEqual(0, Integer(Length(FTree.Expand(Kid(Root('continent'), 'name')))));
+  Assert.AreEqual(0, Integer(Length(FTree.Expand(FTree.Roots[0]))));
+  Assert.AreEqual(0, Integer(Length(FTree.Expand(nil))));
   Assert.IsFalse(Kid(Root('continent'), 'name').IsComposite);
 end;
 
@@ -736,7 +736,7 @@ begin
     Assert.IsNotNull(LSel);
     Assert.AreEqual('continent', LSel.FieldName);
     Assert.AreEqual('$code', LSel.Args.Values['code']);
-    Assert.AreEqual(1, LSel.Children.Count, 'only the ticked branch');
+    Assert.AreEqual(1, Integer(LSel.Children.Count), 'only the ticked branch');
     Assert.AreEqual('countries', LSel.Children[0].FieldName);
     Assert.AreEqual('capital', LSel.Children[0].Children[0].FieldName);
   finally

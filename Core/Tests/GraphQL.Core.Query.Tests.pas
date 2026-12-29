@@ -196,6 +196,48 @@ type
     procedure WriteBackFailure_DoesNotLeaveAcceptedRowPending;
   end;
 
+  // HTTP status handling, value fidelity and connection lifetime.
+  [TestFixture]
+  TGraphQLHardeningTests = class
+  private
+    FTransport:  TQueueTransport;
+    FConnection: TGraphQLConnection;
+    FDataSet:    TGraphQLQuery;
+    function  Page(const AItems, ACursor: string): string;
+    procedure UseStatus(const ABody: string; AStatus: Integer);
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+    [Test]
+    procedure Execute_HttpErrorWithoutErrorsArray_RaisesNetworkError;
+    [Test]
+    procedure Execute_HttpErrorWithHtmlBody_RaisesNetworkErrorNamingTheStatus;
+    [Test]
+    procedure Execute_HttpErrorWithErrorsArray_ReturnsTheResponse;
+    [Test]
+    procedure ApplyUpdates_HttpError_RowStaysPending;
+    [Test]
+    procedure LongerStringOnALaterPage_IsKeptWhole;
+    [Test]
+    procedure StringLongerThanAPersistentField_Raises;
+    [Test]
+    procedure LongInferredString_DisplayWidthStaysAt255;
+    [Test]
+    procedure FractionOnALaterPage_IsLoaded;
+    [Test]
+    procedure PersistentIntegerField_OnAPagedQuery_StillOpens;
+    [Test]
+    procedure WholeNumberInAFloatColumn_IsSentAsInteger;
+    [Test]
+    procedure NestedJson_KeepsNonAsciiText;
+    [Test]
+    procedure FreedConnection_IsCleared;
+    [Test]
+    procedure FreedConnection_FetchNextPage_RaisesGraphQLError;
+  end;
+
 implementation
 
 uses
@@ -416,7 +458,7 @@ procedure TGraphQLQueryTests.Open_SendsQueryTextAndFillsLimitAndCursorVariables;
 begin
   FTransport.AddResponse(Page('[{"id":"a1"}]', 'null'));
   FDataSet.Open;
-  Assert.AreEqual(1, FTransport.Queries.Count);
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count));
   Assert.IsTrue(FTransport.Queries[0].Contains('things(limit:$limit,cursor:$cursor)'));
   Assert.AreEqual('{"limit":25,"cursor":null}', FTransport.Variables[0]);
   Assert.AreEqual(Trim(FDataSet.Query.Text), Trim(FDataSet.LastQuery));
@@ -434,7 +476,7 @@ procedure TGraphQLQueryTests.Open_UsesFirstPageOnce_NoSecondFetch;
 begin
   FTransport.AddResponse(Page('[{"id":"a1"}]', 'null'));
   FDataSet.Open;
-  Assert.AreEqual(1, FTransport.Queries.Count,
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count),
     'The page fetched to infer the fields must be reused for loading');
   Assert.AreEqual(1, FDataSet.RecordCount);
 end;
@@ -552,7 +594,7 @@ begin
   FDataSet.CachedUpdates := True;
   FDataSet.Open;
   Assert.AreEqual(0, FDataSet.ApplyUpdates(0), 'nothing pending, nothing sent');
-  Assert.AreEqual(1, FTransport.Queries.Count);
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count));
 end;
 
 procedure TGraphQLQueryTests.Execute_SendsQueryAndVariables_ReturnsResponse;
@@ -563,7 +605,7 @@ begin
   FDataSet.QueryVariables.Text := '{"name":"Zed"}';
   FTransport.AddResponse('{"data":{"create_thing":{"id":"77"}}}');
   LResponse := FDataSet.Execute;
-  Assert.AreEqual(1, FTransport.Queries.Count);
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count));
   Assert.IsTrue(FTransport.Queries[0].Contains('create_thing(name:$name)'));
   Assert.AreEqual('{"name":"Zed"}', FTransport.Variables[0]);
   Assert.AreEqual('77',
@@ -577,7 +619,7 @@ begin
   FTransport.AddResponse('{"data":{"ping":true}}');
   FDataSet.Execute;
   Assert.IsFalse(FDataSet.Active, 'Execute must not open the dataset');
-  Assert.AreEqual(1, FTransport.Queries.Count, 'no field-inference request');
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count), 'no field-inference request');
 end;
 
 procedure TGraphQLQueryTests.Execute_ArgumentVariables_AreMergedAndWin;
@@ -655,7 +697,7 @@ begin
   Assert.AreEqual(2, FDataSet.RecordCount);
   FDataSet.First;
   Assert.AreEqual('z9', FDataSet.FieldByName('id').AsString);
-  Assert.AreEqual(2, FTransport.Queries.Count);
+  Assert.AreEqual(2, Integer(FTransport.Queries.Count));
 end;
 
 { TFailingResultQuery }
@@ -721,7 +763,7 @@ begin
   FDataSet.FieldByName('name').AsString := 'Anna';
   FDataSet.Post;
   Assert.AreEqual(0, FDataSet.ApplyUpdates(0));
-  Assert.AreEqual(2, FTransport.Queries.Count);
+  Assert.AreEqual(2, Integer(FTransport.Queries.Count));
   Assert.IsTrue(FTransport.Queries[1].Contains('upd(id:$id,name:$name)'));
   Assert.AreEqual('{"id":"a1","name":"Anna"}', FTransport.Variables[1]);
   Assert.IsFalse(FDataSet.UpdatesPending, 'accepted rows leave the cached-updates journal');
@@ -812,7 +854,7 @@ begin
   end;
   Assert.IsTrue(LMessage.Contains('UpdateMutation') and LMessage.Contains('$nope'),
     'message should name the template and the variable: ' + LMessage);
-  Assert.AreEqual(1, FTransport.Queries.Count, 'nothing is sent for an unbindable template');
+  Assert.AreEqual(1, Integer(FTransport.Queries.Count), 'nothing is sent for an unbindable template');
 end;
 
 procedure TGraphQLQueryWriteBackTests.Values_AreSentAsTypedJSON;
@@ -838,7 +880,7 @@ begin
   FDataSet.Next;
   FDataSet.Edit;  FDataSet.FieldByName('name').AsString := 'Bobby'; FDataSet.Post;
   Assert.AreEqual(0, FDataSet.ApplyUpdates(0));
-  Assert.AreEqual(3, FTransport.Queries.Count);
+  Assert.AreEqual(3, Integer(FTransport.Queries.Count));
   Assert.AreEqual('{"id":"a1","name":"Anna"}',  FTransport.Variables[1]);
   Assert.AreEqual('{"id":"b2","name":"Bobby"}', FTransport.Variables[2]);
 end;
@@ -929,14 +971,180 @@ begin
     Assert.WillRaise(procedure begin LQuery.ApplyUpdates(0); end, EGraphQLError);
     Assert.IsFalse(LQuery.UpdatesPending, 'the accepted row must not stay pending');
     Assert.AreEqual(0, LQuery.ApplyUpdates(0));
-    Assert.AreEqual(2, FTransport.Queries.Count, 'nothing is sent a second time');
+    Assert.AreEqual(2, Integer(FTransport.Queries.Count), 'nothing is sent a second time');
     LQuery.Close;
   finally
     LQuery.Free;
   end;
 end;
 
+{ TGraphQLHardeningTests }
+
+function TGraphQLHardeningTests.Page(const AItems, ACursor: string): string;
+begin
+  Result := '{"data":{"next":' + ACursor + ',"rows":' + AItems + '}}';
+end;
+
+procedure TGraphQLHardeningTests.Setup;
+begin
+  FTransport           := TQueueTransport.Create;
+  FConnection          := TGraphQLConnection.Create(nil);
+  FConnection.Endpoint := ENDPOINT;
+  FConnection.Transport := FTransport;
+  FDataSet             := TGraphQLQuery.Create(nil);
+  FDataSet.Connection  := FConnection;
+  FDataSet.Query.Text  := 'query($cursor:String){x}';
+  FDataSet.ItemsPath   := 'rows';
+  FDataSet.CursorPath  := 'next';
+end;
+
+procedure TGraphQLHardeningTests.TearDown;
+begin
+  FDataSet.Free;
+  FConnection.Free;
+end;
+
+procedure TGraphQLHardeningTests.UseStatus(const ABody: string; AStatus: Integer);
+begin
+  FConnection.Transport := TMockTransport.Create(ABody, AStatus);
+end;
+
+procedure TGraphQLHardeningTests.Execute_HttpErrorWithoutErrorsArray_RaisesNetworkError;
+begin
+  UseStatus('{"error_message":"Not Authenticated"}', 401);
+  Assert.WillRaise(procedure begin FConnection.Execute('query{x}'); end, EGraphQLNetworkError);
+end;
+
+procedure TGraphQLHardeningTests.Execute_HttpErrorWithHtmlBody_RaisesNetworkErrorNamingTheStatus;
+begin
+  UseStatus('<html>Bad gateway</html>', 502);
+  try
+    FConnection.Execute('query{x}');
+    Assert.Fail('expected an exception');
+  except
+    on E: EGraphQLNetworkError do
+      Assert.Contains(E.Message, '502');
+  end;
+end;
+
+procedure TGraphQLHardeningTests.Execute_HttpErrorWithErrorsArray_ReturnsTheResponse;
+begin
+  UseStatus('{"errors":[{"message":"bad query"}]}', 400);
+  Assert.AreEqual('bad query', FConnection.Execute('query{x}').ErrorMessage);
+end;
+
+procedure TGraphQLHardeningTests.ApplyUpdates_HttpError_RowStaysPending;
+begin
+  FTransport.AddResponse(Page('[{"name":"old"}]', 'null'));
+  FDataSet.CachedUpdates := True;
+  FDataSet.UpdateMutation.Text := 'mutation($name:String){u(name:$name)}';
+  FDataSet.Open;
+  FDataSet.Edit;
+  FDataSet.FieldByName('name').AsString := 'new';
+  FDataSet.Post;
+  UseStatus('{"message":"Internal server error"}', 500);
+
+  Assert.AreEqual(1, FDataSet.ApplyUpdates(-1), 'the failure is counted');
+  Assert.IsTrue(FDataSet.UpdatesPending, 'the row is still pending');
+end;
+
+procedure TGraphQLHardeningTests.LongerStringOnALaterPage_IsKeptWhole;
+begin
+  FTransport.AddResponse(Page('[{"name":"short"}]', '"a"'));
+  FTransport.AddResponse(Page('[{"name":"' + StringOfChar('x', 300) + '"}]', 'null'));
+  FDataSet.Open;
+  FDataSet.FetchNextPage;
+  FDataSet.Last;
+  Assert.AreEqual(300, Integer(Length(FDataSet.FieldByName('name').AsString)));
+end;
+
+procedure TGraphQLHardeningTests.StringLongerThanAPersistentField_Raises;
+var
+  LDef: TFieldDef;
+begin
+  LDef := FDataSet.FieldDefs.AddFieldDef;
+  LDef.Name := 'name';
+  LDef.DataType := ftWideString;
+  LDef.Size := 10;
+  LDef.CreateField(FDataSet);
+  FTransport.AddResponse(Page('[{"name":"a value longer than ten"}]', 'null'));
+  try
+    FDataSet.Open;
+    Assert.Fail('a value that does not fit must not be cut silently');
+  except
+    on E: EGraphQLError do
+      Assert.Contains(E.Message, 'name');
+  end;
+end;
+
+procedure TGraphQLHardeningTests.LongInferredString_DisplayWidthStaysAt255;
+begin
+  FTransport.AddResponse(Page('[{"name":"short"}]', 'null'));
+  FDataSet.Open;
+  Assert.AreEqual(255, FDataSet.FieldByName('name').DisplayWidth);
+end;
+
+procedure TGraphQLHardeningTests.FractionOnALaterPage_IsLoaded;
+begin
+  FTransport.AddResponse(Page('[{"n":1}]', '"a"'));
+  FTransport.AddResponse(Page('[{"n":2.5}]', 'null'));
+  FDataSet.Open;
+  FDataSet.FetchNextPage;
+  FDataSet.Last;
+  Assert.AreEqual(Double(2.5), FDataSet.FieldByName('n').AsFloat, 0.0001);
+end;
+
+procedure TGraphQLHardeningTests.PersistentIntegerField_OnAPagedQuery_StillOpens;
+var
+  LDef: TFieldDef;
+begin
+  LDef := FDataSet.FieldDefs.AddFieldDef;
+  LDef.Name := 'n';
+  LDef.DataType := ftInteger;
+  LDef.CreateField(FDataSet);
+  FTransport.AddResponse(Page('[{"n":1}]', '"a"'));
+  FDataSet.Open;
+  Assert.AreEqual(1, FDataSet.FieldByName('n').AsInteger);
+end;
+
+procedure TGraphQLHardeningTests.WholeNumberInAFloatColumn_IsSentAsInteger;
+begin
+  FTransport.AddResponse(Page('[{"n":7}]', '"a"'));
+  FTransport.AddResponse('{"data":{}}');
+  FDataSet.CachedUpdates := True;
+  FDataSet.DeleteMutation.Text := 'mutation($n:Int){d(n:$n)}';
+  FDataSet.Open;
+  FDataSet.Delete;
+  FDataSet.ApplyUpdates(-1);
+  Assert.AreEqual('{"n":7}', FTransport.Variables.Last);
+end;
+
+procedure TGraphQLHardeningTests.NestedJson_KeepsNonAsciiText;
+var
+  LName: string;
+begin
+  LName := 'Z' + #$00EB + ' ' + #$20AC;
+  FTransport.AddResponse(Page('[{"o":{"name":"' + LName + '"}}]', 'null'));
+  FDataSet.Open;
+  Assert.AreEqual('{"name":"' + LName + '"}', FDataSet.FieldByName('o').AsString);
+end;
+
+procedure TGraphQLHardeningTests.FreedConnection_IsCleared;
+begin
+  FreeAndNil(FConnection);
+  Assert.IsNull(FDataSet.Connection);
+end;
+
+procedure TGraphQLHardeningTests.FreedConnection_FetchNextPage_RaisesGraphQLError;
+begin
+  FTransport.AddResponse(Page('[{"n":1}]', '"a"'));
+  FDataSet.Open;
+  FreeAndNil(FConnection);
+  Assert.WillRaise(procedure begin FDataSet.FetchNextPage; end, EGraphQLError);
+end;
+
 initialization
+  TDUnitX.RegisterTestFixture(TGraphQLHardeningTests);
   TDUnitX.RegisterTestFixture(TGraphQLQueryWriteBackTests);
   TDUnitX.RegisterTestFixture(TPathExtractorTests);
   TDUnitX.RegisterTestFixture(TGraphQLQueryTests);

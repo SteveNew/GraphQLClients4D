@@ -124,7 +124,7 @@ object MondayDemoForm: TMondayDemoForm
   end
   object MondayConnection1: TMondayConnection
     Endpoint = 'https://api.monday.com/v2'
-    ApiVersion = '2024-01'
+    ApiVersion = '2026-10'
     Left = 40
     Top = 24
   end

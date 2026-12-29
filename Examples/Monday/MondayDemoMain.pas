@@ -101,7 +101,6 @@ end;
 procedure TMondayDemoForm.btnOpenClick(Sender: TObject);
 begin
   // Filtering examples (set before Open):
-  //   MondayDataSet1.ViewId := 1234567890;
   //   with MondayDataSet1.FilterRules.Add do
   //   begin
   //     ColumnId     := 'project_status';

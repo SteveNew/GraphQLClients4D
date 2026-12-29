@@ -109,24 +109,15 @@ type
     procedure Escaping_FilterColumnId_QuoteEscaped;
     [Test]
     procedure Escaping_Cursor_QuoteEscaped;
-    // ViewId
-    [Test]
-    procedure Open_WithViewId_QueryIncludesViewId;
-    [Test]
-    procedure Open_WithViewId_QueryOmitsItemsCount;
-    [Test]
-    procedure Open_WithViewId_TotalItemCount_IsMinusOne;
     // FilterRules
     [Test]
     procedure FilterRules_SingleRule_QueryIncludesColumnId;
     [Test]
     procedure FilterRules_SingleRule_MultipleValues_ProducesJsonArray;
     [Test]
-    procedure FilterRules_IsEmpty_OmitsCompareValue;
+    procedure FilterRules_IsEmpty_SendsEmptyCompareValue;
     [Test]
     procedure FilterRules_MultipleRules_AllIncluded;
-    [Test]
-    procedure FilterRules_WithViewId_BothInQueryParams;
     [Test]
     procedure FilterRules_Active_QueryOmitsItemsCount;
     [Test]
@@ -173,6 +164,13 @@ type
     procedure SchemaMaxAge_InheritFromConnection;
     [Test]
     procedure SchemaMaxAge_ZeroOnConnection_NeverExpires;
+    // Value fidelity and connection lifetime
+    [Test]
+    procedure Open_LongTextColumn_IsNotTruncated;
+    [Test]
+    procedure Open_DateColumnWithTime_KeepsTheDate;
+    [Test]
+    procedure FreedConnection_IsCleared;
   end;
 
 implementation
@@ -189,7 +187,6 @@ type
 
 const
   BOARD_ID = 12345;
-  VIEW_ID  = 9876;
 
   SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
@@ -273,8 +270,8 @@ const
   CREATE_SUCCESS = '{"data":{"create_item":{"id":"999"}}}';
   DELETE_SUCCESS = '{"data":{"delete_item":{"id":"111"}}}';
 
-  // No items_count — simulates the API response when a view filter omits it
-  ITEMS_JSON_VIEW =
+  // No items_count — simulates the API response to a filtered query
+  ITEMS_JSON_FILTERED =
     '{"data":{"boards":[{"items_page":{"cursor":"","items":[' +
     '{"id":"111","name":"Item 1","column_values":[' +
     '{"id":"status","text":"Done","value":"{}"}' +
@@ -896,38 +893,6 @@ begin
     'Delete mutation must reference item id 111');
 end;
 
-procedure TMondayDataSetTests.Open_WithViewId_QueryIncludesViewId;
-begin
-  FDataSet.ViewId := VIEW_ID;
-  FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
-  FDataSet.Open;
-  Assert.IsTrue(
-    Pos('view_id:' + IntToStr(VIEW_ID), FCapture.LastRequest.Query) > 0,
-    'Query must include query_params:{view_id:...} when ViewId is set');
-end;
-
-procedure TMondayDataSetTests.Open_WithViewId_QueryOmitsItemsCount;
-begin
-  FDataSet.ViewId := VIEW_ID;
-  FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
-  FDataSet.Open;
-  Assert.IsTrue(
-    Pos('items_count', FCapture.LastRequest.Query) = 0,
-    'Query must omit items_count when ViewId is set (board total is misleading)');
-end;
-
-procedure TMondayDataSetTests.Open_WithViewId_TotalItemCount_IsMinusOne;
-begin
-  FDataSet.ViewId := VIEW_ID;
-  FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
-  FDataSet.Open;
-  Assert.AreEqual(-1, FDataSet.TotalItemCount,
-    'TotalItemCount must be -1 when a view filter is active');
-end;
-
 procedure TMondayDataSetTests.FilterRules_SingleRule_QueryIncludesColumnId;
 var
   LRule: TMondayFilterRule;
@@ -937,7 +902,7 @@ begin
   LRule.CompareValue := 'Done';
   LRule.Operator    := TMondayFilterOperator.foAnyOf;
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   Assert.IsTrue(
     Pos('"status"', FCapture.LastRequest.Query) > 0,
@@ -958,7 +923,7 @@ begin
   LRule.CompareValue := 'Alpha,Beta';
   LRule.Operator     := TMondayFilterOperator.foAnyOf;
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   LQuery := FCapture.LastRequest.Query;
   Assert.IsTrue(Pos('"Alpha"', LQuery) > 0, 'First value must appear quoted');
@@ -966,7 +931,7 @@ begin
   Assert.IsTrue(Pos('compare_value', LQuery) > 0, 'compare_value key must appear');
 end;
 
-procedure TMondayDataSetTests.FilterRules_IsEmpty_OmitsCompareValue;
+procedure TMondayDataSetTests.FilterRules_IsEmpty_SendsEmptyCompareValue;
 var
   LRule: TMondayFilterRule;
   LQuery: string;
@@ -975,11 +940,12 @@ begin
   LRule.ColumnId  := 'status';
   LRule.Operator  := TMondayFilterOperator.foIsEmpty;
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   LQuery := FCapture.LastRequest.Query;
   Assert.IsTrue(Pos('is_empty', LQuery) > 0,        'Operator must be is_empty');
-  Assert.IsTrue(Pos('compare_value', LQuery) = 0,   'compare_value must be absent for is_empty');
+  // compare_value is non-null in monday's schema, also for is_empty
+  Assert.IsTrue(Pos('compare_value:[]', LQuery) > 0, 'compare_value must be an empty list for is_empty');
 end;
 
 procedure TMondayDataSetTests.FilterRules_MultipleRules_AllIncluded;
@@ -998,32 +964,11 @@ begin
   LRule.Operator  := TMondayFilterOperator.foAnyOf;
 
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   LQuery := FCapture.LastRequest.Query;
   Assert.IsTrue(Pos('"status"',   LQuery) > 0, 'First rule column_id must appear');
   Assert.IsTrue(Pos('"priority"', LQuery) > 0, 'Second rule column_id must appear');
-end;
-
-procedure TMondayDataSetTests.FilterRules_WithViewId_BothInQueryParams;
-var
-  LRule: TMondayFilterRule;
-  LQuery: string;
-begin
-  FDataSet.ViewId := VIEW_ID;
-  LRule           := FDataSet.FilterRules.Add;
-  LRule.ColumnId  := 'status';
-  LRule.CompareValue := 'Done';
-  LRule.Operator  := TMondayFilterOperator.foAnyOf;
-
-  FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
-  FDataSet.Open;
-  LQuery := FCapture.LastRequest.Query;
-  Assert.IsTrue(Pos('view_id:' + IntToStr(VIEW_ID), LQuery) > 0,
-    'Query must include view_id when both ViewId and FilterRules are set');
-  Assert.IsTrue(Pos('rules:', LQuery) > 0,
-    'Query must include rules when both ViewId and FilterRules are set');
 end;
 
 procedure TMondayDataSetTests.FilterRules_Active_QueryOmitsItemsCount;
@@ -1036,7 +981,7 @@ begin
   LRule.Operator  := TMondayFilterOperator.foAnyOf;
 
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   Assert.IsTrue(
     Pos('items_count', FCapture.LastRequest.Query) = 0,
@@ -1055,7 +1000,7 @@ begin
   LRule.Operator     := TMondayFilterOperator.foAnyOf;
 
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   LQuery := FCapture.LastRequest.Query;
   Assert.IsTrue(Pos('compare_value:[1]',      LQuery) > 0,
@@ -1075,7 +1020,7 @@ begin
   LRule.Operator     := TMondayFilterOperator.foAnyOf;
 
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   LQuery := FCapture.LastRequest.Query;
   Assert.IsTrue(Pos('compare_value:[1,2]', LQuery) > 0,
@@ -1123,7 +1068,7 @@ begin
   LRule.CompareValue := 'new_group12345';
   LRule.Operator     := TMondayFilterOperator.foAnyOf;
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   Assert.IsTrue(Pos('column_id:"group"', FCapture.LastRequest.Query) > 0,
     'Group filter must use column_id:"group" in the rules array');
@@ -1140,7 +1085,7 @@ begin
   LRule.CompareValue := 'new_group12345';
   LRule.Operator     := TMondayFilterOperator.foNotAnyOf;
   FCapture.AddResponse(SCHEMA_JSON);
-  FCapture.AddResponse(ITEMS_JSON_VIEW);
+  FCapture.AddResponse(ITEMS_JSON_FILTERED);
   FDataSet.Open;
   Assert.IsTrue(Pos('not_any_of', FCapture.LastRequest.Query) > 0,
     'foNotAnyOf must serialise to not_any_of');
@@ -1229,6 +1174,35 @@ begin
   FDataSet.Open;
   Assert.AreEqual(3, FCapture.CallCount,
     'Effective TTL=0 (never expire): schema must not be re-fetched (3 calls)');
+end;
+
+procedure TMondayDataSetTests.Open_LongTextColumn_IsNotTruncated;
+begin
+  FCapture.AddResponse('{"data":{"boards":[{"columns":[' +
+    '{"id":"notes","title":"Notes","type":"long_text","settings_str":""}],"items_count":1}]}}');
+  FCapture.AddResponse('{"data":{"boards":[{"items_page":{"cursor":"","items":[' +
+    '{"id":"1","name":"a","column_values":[{"id":"notes","text":"' + StringOfChar('x', 2000) +
+    '","value":null}]}]},"items_count":1}]}}');
+  FDataSet.Open;
+  Assert.AreEqual(2000, Integer(Length(FDataSet.FieldByName('notes').AsString)));
+end;
+
+procedure TMondayDataSetTests.Open_DateColumnWithTime_KeepsTheDate;
+begin
+  FCapture.AddResponse(MIXED_SCHEMA_JSON);
+  FCapture.AddResponse('{"data":{"boards":[{"items_page":{"cursor":"","items":[' +
+    '{"id":"1","name":"a","column_values":[{"id":"due","text":"2026-12-29 14:00","value":null}]}' +
+    ']},"items_count":1}]}}');
+  FDataSet.Open;
+  Assert.IsFalse(FDataSet.FieldByName('due').IsNull);
+  Assert.AreEqual(EncodeDate(2026, 12, 29), FDataSet.FieldByName('due').AsDateTime, 0.0001);
+end;
+
+procedure TMondayDataSetTests.FreedConnection_IsCleared;
+begin
+  FreeAndNil(FConn);
+  Assert.IsNull(FDataSet.Connection);
+  Assert.IsNull(FDataSet.Schema);
 end;
 
 initialization

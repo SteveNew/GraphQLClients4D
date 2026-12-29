@@ -37,6 +37,10 @@ type
     function GetHeaders: TStrings;
     function BuildHeaderArray: TArray<TPair<string, string>>;
     function GetOrCreateTransport: IGraphQLTransport;
+  protected
+    // Turns the raw HTTP answer into a response. A status of 300 or higher raises
+    // EGraphQLNetworkError, unless the body carries a GraphQL errors[] array.
+    function ParseResponse(const ARaw: TGraphQLRawResponse): IGraphQLResponse; virtual;
   public
     constructor Create(AOwner: TComponent); override;
     destructor  Destroy; override;
@@ -140,7 +144,27 @@ begin
   LRequest.Query     := AQuery;
   LRequest.Variables := AVariables;
   LRaw    := GetOrCreateTransport.Execute(FEndpoint, BuildHeaderArray, LRequest);
-  Result  := ParseGraphQLResponse(LRaw);
+  Result  := ParseResponse(LRaw);
+end;
+
+function TGraphQLConnection.ParseResponse(const ARaw: TGraphQLRawResponse): IGraphQLResponse;
+var
+  LFailed: Boolean;
+begin
+  LFailed := ARaw.StatusCode >= 300;
+  try
+    Result := ParseGraphQLResponse(ARaw);
+  except
+    on E: Exception do
+    begin
+      if not LFailed then
+        raise;
+      Result := nil;   // an error page: report the status below
+    end;
+  end;
+  // Without errors[] nothing else would notice the failure, and a write would count as saved
+  if LFailed and ((Result = nil) or not Result.HasErrors) then
+    raise EGraphQLNetworkError.CreateFmt('HTTP %d: %s', [ARaw.StatusCode, Copy(ARaw.Body, 1, 500)]);
 end;
 
 end.
