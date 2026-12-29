@@ -63,11 +63,15 @@ type
     [Test]
     procedure TryGetLabelColor_KnownLabel_ReturnsFillAndBorder;
     [Test]
-    procedure TryGetLabelColor_NoBorder_BorderEqualsFill;
-    [Test]
     procedure TryGetLabelColor_ShortHexBorder_IsExpanded;
     [Test]
     procedure TryGetLabelColor_LabelWithoutColor_ReturnsFalse;
+    [Test]
+    procedure TryGetLabelColor_HexWins_AndABareNumberGivesNoColor;
+    [Test]
+    procedure FindStatusIndex_DeactivatedNamesake_GivesTheActiveLabel;
+    [Test]
+    procedure GetColumns_AsksForSettingsNotSettingsStr;
     [Test]
     procedure TryGetLabelColor_UnknownLabelOrColumn_ReturnsFalse;
     [Test]
@@ -107,42 +111,53 @@ uses
 const
   BOARD_ID = 12345;
 
-  // settings_str is a JSON-string-within-JSON, so inner quotes are escaped
+  // Column.settings is a JSON object; a status label's "id" is the index used to write and filter
   SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Name","type":"name","settings_str":""},' +
-    '{"id":"status","title":"Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\",\"2\":\"Stuck\"}}"},' +
-    '{"id":"date","title":"Date","type":"date","settings_str":""}' +
+    '{"id":"name","title":"Name","type":"name","settings":{}},' +
+    '{"id":"status","title":"Status","type":"status","settings":{"type":"status","labels":[' +
+      '{"id":0,"label":"Working on it","color":"working_orange","index":0},' +
+      '{"id":1,"label":"Done","color":"done_green","index":1},' +
+      '{"id":2,"label":"Stuck","color":"stuck_red","index":2}]}},' +
+    '{"id":"date","title":"Date","type":"date","settings":{}}' +
     '],"items_count":42}]}}';
 
-  // labels_colors is keyed by the label index; label 2 has no colour entry, label 1 no border
+  // A colour by name, a bare colour number, a label without a colour, and a number with hex (as monday sends it)
   SCHEMA_COLORS_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Name","type":"name","settings_str":""},' +
-    '{"id":"status","title":"Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\",\"2\":\"Stuck\"},' +
-      '\"labels_colors\":{\"0\":{\"color\":\"#fdab3d\",\"border\":\"#E99729\",\"var_name\":\"orange\"},' +
-      '\"1\":{\"color\":\"#00c875\"}}}"},' +
-    '{"id":"date","title":"Date","type":"date","settings_str":""}' +
+    '{"id":"name","title":"Name","type":"name","settings":{}},' +
+    '{"id":"status","title":"Status","type":"status","settings":{"labels":[' +
+      '{"id":0,"label":"Working on it","color":"working_orange"},' +
+      '{"id":1,"label":"Done","color":1},' +
+      '{"id":2,"label":"Stuck"},' +
+      '{"id":3,"label":"Own","color":5,"hex":"#c4c4c4"}]}},' +
+    '{"id":"date","title":"Date","type":"date","settings":{}}' +
     '],"items_count":3}]}}';
 
-  // From a real board: monday.com writes the border of a dark label as the short "#000"
+  // The short "#rgb" form, and a channel too dark to take the whole border step
   SCHEMA_SHORT_HEX_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"priority_1","title":"Priority","type":"status","settings_str":' +
-      '"{\"done_colors\":[1],\"labels\":{\"7\":\"Low\",\"10\":\"Critical\"},' +
-      '\"labels_positions_v2\":{\"7\":3,\"10\":0},' +
-      '\"labels_colors\":{\"7\":{\"color\":\"#579bfc\",\"border\":\"#4387e8\",\"var_name\":\"bright-blue\"},' +
-      '\"10\":{\"color\":\"#333333\",\"border\":\"#000\",\"var_name\":\"soft-black\"}}}"}' +
+    '{"id":"priority_1","title":"Priority","type":"status","settings":{"labels":[' +
+      '{"id":10,"label":"Critical","hex":"#333"},' +
+      '{"id":7,"label":"Low","color":"bright_blue"},' +
+      '{"id":8,"label":"Night","hex":"#001020"}]}}' +
+    '],"items_count":1}]}}';
+
+  // A deactivated label must not take the name away from the active one
+  SCHEMA_DEACTIVATED_JSON =
+    '{"data":{"boards":[{"columns":[' +
+    '{"id":"status","title":"Status","type":"status","settings":{"labels":[' +
+      '{"id":4,"label":"Done","color":"done_green"},' +
+      '{"id":9,"label":"Done","color":"stuck_red","is_deactivated":true},' +
+      '{"id":6,"label":"Old","color":"purple","is_deactivated":true}]}}' +
     '],"items_count":1}]}}';
 
   SCHEMA_TWO_STATUS_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"status","title":"Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Todo\",\"1\":\"Done\"}}"},' +
-    '{"id":"priority","title":"Priority","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Low\",\"1\":\"High\",\"2\":\"Critical\"}}"}' +
+    '{"id":"status","title":"Status","type":"status","settings":{"labels":[' +
+      '{"id":0,"label":"Todo"},{"id":1,"label":"Done"}]}},' +
+    '{"id":"priority","title":"Priority","type":"status","settings":{"labels":[' +
+      '{"id":0,"label":"Low"},{"id":1,"label":"High"},{"id":2,"label":"Critical"}]}}' +
     '],"items_count":5}]}}';
 
 { TMondaySchemaTests }
@@ -300,28 +315,6 @@ begin
   end;
 end;
 
-procedure TMondaySchemaTests.TryGetLabelColor_NoBorder_BorderEqualsFill;
-var
-  LTransport: TMockTransport;
-  LConn:      TMondayConnection;
-  LSchema:    TMondayBoardSchema;
-  LColor:     TMondayLabelColor;
-begin
-  LTransport := TMockTransport.Create(SCHEMA_COLORS_JSON);
-  LConn := TMondayConnection.Create(nil);
-  LConn.Transport := LTransport;
-  LSchema := TMondayBoardSchema.Create(LConn);
-  try
-    LSchema.GetColumns(BOARD_ID);
-    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Done', LColor));
-    Assert.AreEqual(Cardinal($00C875), LColor.Fill);
-    Assert.AreEqual(LColor.Fill, LColor.Border);
-  finally
-    LSchema.Free;
-    LConn.Free;
-  end;
-end;
-
 procedure TMondaySchemaTests.TryGetLabelColor_ShortHexBorder_IsExpanded;
 var
   LTransport: TMockTransport;
@@ -336,10 +329,75 @@ begin
   try
     LSchema.GetColumns(BOARD_ID);
     Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'priority_1', 'Critical', LColor));
-    Assert.AreEqual(Cardinal($333333), LColor.Fill);
-    Assert.AreEqual(Cardinal($000000), LColor.Border, '#000 means #000000, not "no border"');
+    Assert.AreEqual(Cardinal($333333), LColor.Fill, '#333 means #333333');
     Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'priority_1', 'Low', LColor));
     Assert.AreEqual(Cardinal($4387E8), LColor.Border);
+    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'priority_1', 'Night', LColor));
+    Assert.AreEqual(Cardinal($00000C), LColor.Border, 'a channel stops at zero');
+  finally
+    LSchema.Free;
+    LConn.Free;
+  end;
+end;
+
+procedure TMondaySchemaTests.TryGetLabelColor_HexWins_AndABareNumberGivesNoColor;
+var
+  LConn:   TMondayConnection;
+  LSchema: TMondayBoardSchema;
+  LColor:  TMondayLabelColor;
+begin
+  LConn := TMondayConnection.Create(nil);
+  LConn.Transport := TMockTransport.Create(SCHEMA_COLORS_JSON);
+  LSchema := TMondayBoardSchema.Create(LConn);
+  try
+    LSchema.GetColumns(BOARD_ID);
+    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Own', LColor));
+    Assert.AreEqual(Cardinal($C4C4C4), LColor.Fill, 'hex wins over color');
+    Assert.AreEqual(Cardinal($B0B0B0), LColor.Border);
+    Assert.IsFalse(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Done', LColor),
+      'colour numbers do not follow the documented palette, so none beats a wrong one');
+  finally
+    LSchema.Free;
+    LConn.Free;
+  end;
+end;
+
+procedure TMondaySchemaTests.FindStatusIndex_DeactivatedNamesake_GivesTheActiveLabel;
+var
+  LConn:   TMondayConnection;
+  LSchema: TMondayBoardSchema;
+  LColor:  TMondayLabelColor;
+begin
+  LConn := TMondayConnection.Create(nil);
+  LConn.Transport := TMockTransport.Create(SCHEMA_DEACTIVATED_JSON);
+  LSchema := TMondayBoardSchema.Create(LConn);
+  try
+    LSchema.GetColumns(BOARD_ID);
+    Assert.AreEqual('4', LSchema.FindStatusIndex(BOARD_ID, 'status', 'Done'));
+    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Done', LColor));
+    Assert.AreEqual(Cardinal($00C875), LColor.Fill);
+    Assert.AreEqual('6', LSchema.FindStatusIndex(BOARD_ID, 'status', 'Old'),
+      'items can still carry a deactivated label');
+  finally
+    LSchema.Free;
+    LConn.Free;
+  end;
+end;
+
+procedure TMondaySchemaTests.GetColumns_AsksForSettingsNotSettingsStr;
+var
+  LTransport: TMockTransport;
+  LConn:      TMondayConnection;
+  LSchema:    TMondayBoardSchema;
+begin
+  LTransport := TMockTransport.Create(SCHEMA_JSON);
+  LConn := TMondayConnection.Create(nil);
+  LConn.Transport := LTransport;
+  LSchema := TMondayBoardSchema.Create(LConn);
+  try
+    LSchema.GetColumns(BOARD_ID);
+    Assert.IsTrue(LTransport.LastRequest.Query.Contains('columns{id title type settings}'),
+      LTransport.LastRequest.Query);
   finally
     LSchema.Free;
     LConn.Free;
@@ -360,7 +418,7 @@ begin
   try
     LSchema.GetColumns(BOARD_ID);
     Assert.IsFalse(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Stuck', LColor),
-      'a label with no labels_colors entry has no colour');
+      'a label without color or hex has no colour');
   finally
     LSchema.Free;
     LConn.Free;
@@ -411,9 +469,9 @@ begin
   LSchema := TMondayBoardSchema.Create(LConn);
   try
     LSchema.GetColumns(BOARD_ID);
-    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Done', LColor));
+    Assert.IsTrue(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Own', LColor));
     LSchema.Invalidate(BOARD_ID);
-    Assert.IsFalse(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Done', LColor));
+    Assert.IsFalse(LSchema.TryGetLabelColor(BOARD_ID, 'status', 'Own', LColor));
   finally
     LSchema.Free;
     LConn.Free;

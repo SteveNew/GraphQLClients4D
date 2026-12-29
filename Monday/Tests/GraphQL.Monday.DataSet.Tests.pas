@@ -190,9 +190,9 @@ const
 
   SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Name","type":"name","settings_str":""},' +
-    '{"id":"status","title":"Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\",\"2\":\"Stuck\"}}"}' +
+    '{"id":"name","title":"Name","type":"name","settings":{}},' +
+    '{"id":"status","title":"Status","type":"status","settings":' +
+      '{"labels":[{"id":0,"label":"Working on it"},{"id":1,"label":"Done"},{"id":2,"label":"Stuck"}]}}' +
     '],"items_count":2}]}}';
 
   ITEMS_JSON =
@@ -218,11 +218,11 @@ const
   // Board with a renamed name column, a status column and two columns sharing a title
   TITLES_SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Task","type":"name","settings_str":""},' +
-    '{"id":"status_1","title":"Project Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\"}}"},' +
-    '{"id":"text_a","title":"Notes","type":"text","settings_str":""},' +
-    '{"id":"text_b","title":"Notes","type":"text","settings_str":""}' +
+    '{"id":"name","title":"Task","type":"name","settings":{}},' +
+    '{"id":"status_1","title":"Project Status","type":"status","settings":' +
+      '{"labels":[{"id":0,"label":"Working on it"},{"id":1,"label":"Done"}]}},' +
+    '{"id":"text_a","title":"Notes","type":"text","settings":{}},' +
+    '{"id":"text_b","title":"Notes","type":"text","settings":{}}' +
     '],"items_count":1}]}}';
 
   TITLES_ITEMS_JSON =
@@ -236,12 +236,12 @@ const
   // One column of each writable kind plus a people column (not writable from text)
   MIXED_SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Name","type":"name","settings_str":""},' +
-    '{"id":"status","title":"Status","type":"status","settings_str":""},' +
-    '{"id":"due","title":"Due","type":"date","settings_str":""},' +
-    '{"id":"amount","title":"Amount","type":"numbers","settings_str":""},' +
-    '{"id":"done","title":"Done","type":"checkbox","settings_str":""},' +
-    '{"id":"owner","title":"Owner","type":"people","settings_str":""}' +
+    '{"id":"name","title":"Name","type":"name","settings":{}},' +
+    '{"id":"status","title":"Status","type":"status","settings":{}},' +
+    '{"id":"due","title":"Due","type":"date","settings":{}},' +
+    '{"id":"amount","title":"Amount","type":"numbers","settings":{}},' +
+    '{"id":"done","title":"Done","type":"checkbox","settings":{}},' +
+    '{"id":"owner","title":"Owner","type":"people","settings":{}}' +
     '],"items_count":1}]}}';
 
   MIXED_ITEMS_JSON =
@@ -253,11 +253,11 @@ const
 
   COLORS_SCHEMA_JSON =
     '{"data":{"boards":[{"columns":[' +
-    '{"id":"name","title":"Name","type":"name","settings_str":""},' +
-    '{"id":"status","title":"Status","type":"status","settings_str":' +
-      '"{\"labels\":{\"0\":\"Working on it\",\"1\":\"Done\",\"2\":\"Stuck\"},' +
-      '\"labels_colors\":{\"1\":{\"color\":\"#00c875\",\"border\":\"#00B461\"},' +
-      '\"2\":{\"color\":\"#df2f4a\",\"border\":\"#CE3048\"}}}"}' +
+    '{"id":"name","title":"Name","type":"name","settings":{}},' +
+    '{"id":"status","title":"Status","type":"status","settings":{"labels":[' +
+      '{"id":0,"label":"Working on it"},' +
+      '{"id":1,"label":"Done","color":"done_green"},' +
+      '{"id":2,"label":"Stuck","hex":"#df2f4a"}]}}' +
     '],"items_count":2}]}}';
 
   COLORS_ITEMS_JSON =
@@ -1179,7 +1179,7 @@ end;
 procedure TMondayDataSetTests.Open_LongTextColumn_IsNotTruncated;
 begin
   FCapture.AddResponse('{"data":{"boards":[{"columns":[' +
-    '{"id":"notes","title":"Notes","type":"long_text","settings_str":""}],"items_count":1}]}}');
+    '{"id":"notes","title":"Notes","type":"long_text","settings":{}}],"items_count":1}]}}');
   FCapture.AddResponse('{"data":{"boards":[{"items_page":{"cursor":"","items":[' +
     '{"id":"1","name":"a","column_values":[{"id":"notes","text":"' + StringOfChar('x', 2000) +
     '","value":null}]}]},"items_count":1}]}}');

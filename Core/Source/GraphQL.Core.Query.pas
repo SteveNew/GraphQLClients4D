@@ -417,9 +417,9 @@ begin
     try
       for I := 0 to FMutationResults.Count - 1 do
       begin
-        LField := FindField(FMutationResults.Names[I]);
+        LField := FindField(Trim(FMutationResults.Names[I]));   // "id = a.b" is as good as "id=a.b"
         if LField = nil then Continue;
-        LValue := TGraphQLPathExtractor.ResolvePath(AResponse.Data, FMutationResults.ValueFromIndex[I]);
+        LValue := TGraphQLPathExtractor.ResolvePath(AResponse.Data, Trim(FMutationResults.ValueFromIndex[I]));
         if (LValue = nil) or (LValue is TJSONNull) then Continue;
         if not LEditing then
         begin

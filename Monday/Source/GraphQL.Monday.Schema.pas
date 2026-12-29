@@ -31,7 +31,7 @@ type
   // stays free of VCL/FMX types; a grid helper converts them to its own colour type.
   TMondayLabelColor = record
     Fill:   Cardinal;   // the label's background, $00RRGGBB
-    Border: Cardinal;   // its border colour (equal to Fill when monday.com gives none)
+    Border: Cardinal;   // its border colour, a darker shade of Fill
   end;
 
   TMondayBoardSchema = class
@@ -40,14 +40,15 @@ type
     FCache:      TDictionary<Int64, TArray<TMondayColumnDef>>;
     // Key: "BoardId:ColumnId" → label text → index string (e.g. "Done" → "1")
     FLabelCache: TObjectDictionary<string, TDictionary<string, string>>;
-    // Same key; label text -> colour from settings_str's labels_colors
+    // Same key; label text -> colour, for the labels that have one
     FColorCache: TObjectDictionary<string, TDictionary<string, TMondayLabelColor>>;
     FFetchTimes: TDictionary<Int64, TDateTime>;
     function  FetchFromAPI(ABoardId: Int64): TArray<TMondayColumnDef>;
     class function MapColumnType(const AType: string): TFieldType; static;
-    class function ParseStatusLabels(const ASettingsStr: string): TDictionary<string, string>; static;
-    class function ParseLabelColors(const ASettingsStr: string;
-      ALabels: TDictionary<string, string>): TDictionary<string, TMondayLabelColor>; static;
+    class procedure ParseStatusSettings(ASettings: TJSONValue;
+      ALabels: TDictionary<string, string>;
+      AColors: TDictionary<string, TMondayLabelColor>); static;
+    class function TryGetFillColor(ALabel: TJSONObject; out ARGB: Cardinal): Boolean; static;
     class function TryParseHexColor(const AText: string; out ARGB: Cardinal): Boolean; static;
     function  LabelKey(ABoardId: Int64; const AColumnId: string): string; inline;
     procedure EvictLabelCacheForBoard(ABoardId: Int64);
@@ -91,7 +92,73 @@ uses
 
 const
   SCHEMA_QUERY =
-    'query($ids:[ID!]!){boards(ids:$ids){columns{id title type settings_str}items_count}}';
+    'query($ids:[ID!]!){boards(ids:$ids){columns{id title type settings}items_count}}';
+
+  // monday.com's StatusColumnColors names. The live API sends a number in "color" instead, next to
+  // the real colour in "hex"; those numbers do not follow the documented palette and are not used.
+  STATUS_COLORS: array[0..39] of record
+    Name: string;
+    RGB:  Cardinal;
+  end = (
+    (Name: 'working_orange';  RGB: $FDAB3D),
+    (Name: 'done_green';      RGB: $00C875),
+    (Name: 'stuck_red';       RGB: $E2445C),
+    (Name: 'dark_blue';       RGB: $0086C0),
+    (Name: 'purple';          RGB: $9D50DD),
+    (Name: 'explosive';       RGB: $FF642E),
+    (Name: 'grass_green';     RGB: $037F4C),
+    (Name: 'bright_blue';     RGB: $579BFC),
+    (Name: 'saladish';        RGB: $CAB641),
+    (Name: 'egg_yolk';        RGB: $FFCB00),
+    (Name: 'blackish';        RGB: $333333),
+    (Name: 'dark_red';        RGB: $BB3354),
+    (Name: 'sofia_pink';      RGB: $FF158A),
+    (Name: 'lipstick';        RGB: $FF5AC4),
+    (Name: 'dark_purple';     RGB: $784BD1),
+    (Name: 'bright_green';    RGB: $9CD326),
+    (Name: 'chili_blue';      RGB: $66CCFF),
+    (Name: 'american_gray';   RGB: $808080),
+    (Name: 'brown';           RGB: $7F5347),
+    (Name: 'dark_orange';     RGB: $D974B0),
+    (Name: 'sunset';          RGB: $FF7575),
+    (Name: 'bubble';          RGB: $FAA1F1),
+    (Name: 'peach';           RGB: $FFADAD),
+    (Name: 'berry';           RGB: $E8697D),
+    (Name: 'winter';          RGB: $9AADBD),
+    (Name: 'river';           RGB: $68A1BD),
+    (Name: 'navy';            RGB: $225091),
+    (Name: 'aquamarine';      RGB: $4ECCC6),
+    (Name: 'indigo';          RGB: $5559DF),
+    (Name: 'dark_indigo';     RGB: $401694),
+    (Name: 'pecan';           RGB: $563E3E),
+    (Name: 'lavender';        RGB: $A25DDC),
+    (Name: 'royal';           RGB: $2B76E5),
+    (Name: 'steel';           RGB: $A9BEE8),
+    (Name: 'orchid';          RGB: $DCE3EA),
+    (Name: 'lilac';           RGB: $BDA8F0),
+    (Name: 'tan';             RGB: $A0A0A0),
+    (Name: 'sky';             RGB: $A1E3F6),
+    (Name: 'coffee';          RGB: $BD816E),
+    (Name: 'teal';            RGB: $2DA283));
+
+  // monday.com's borders are the fill with each channel this much darker
+  BORDER_STEP = $14;
+
+function BorderOf(AFill: Cardinal): Cardinal;
+
+  function Darker(AShift: Integer): Cardinal;
+  var
+    LChannel: Integer;
+  begin
+    LChannel := Integer((AFill shr AShift) and $FF) - BORDER_STEP;
+    if LChannel < 0 then
+      LChannel := 0;
+    Result := Cardinal(LChannel) shl AShift;
+  end;
+
+begin
+  Result := Darker(16) or Darker(8) or Darker(0);
+end;
 
 { TMondayBoardSchema }
 
@@ -105,30 +172,6 @@ begin
   else if AType = 'people'   then Result := ftWideString
   else if AType = 'checkbox' then Result := ftBoolean
   else                            Result := ftWideString;
-end;
-
-class function TMondayBoardSchema.ParseStatusLabels(const ASettingsStr: string): TDictionary<string, string>;
-var
-  LRoot:   TJSONValue;
-  LObj:    TJSONObject;
-  LLabels: TJSONObject;
-  LPair:   TJSONPair;
-begin
-  Result := TDictionary<string, string>.Create;
-  if ASettingsStr = '' then Exit;
-  LRoot := TJSONObject.ParseJSONValue(ASettingsStr);
-  if LRoot = nil then Exit;
-  try
-    if not (LRoot is TJSONObject) then Exit;
-    LObj    := TJSONObject(LRoot);
-    LLabels := LObj.GetValue<TJSONObject>('labels', nil);
-    if LLabels = nil then Exit;
-    // labels JSON: {"0":"Working on it","1":"Done",...}  key=index, value=label text
-    for LPair in LLabels do
-      Result.AddOrSetValue(LPair.JsonValue.Value, LPair.JsonString.Value);
-  finally
-    LRoot.Free;
-  end;
 end;
 
 class function TMondayBoardSchema.ResolveColumnId(
@@ -293,44 +336,62 @@ begin
     ARGB := Cardinal(LValue);
 end;
 
-// settings_str: "labels_colors":{"<index>":{"color":"#fdab3d","border":"#E99729",...},...};
-// the labels dictionary (text -> index) turns the index-keyed colours into label-keyed ones.
-class function TMondayBoardSchema.ParseLabelColors(const ASettingsStr: string;
-  ALabels: TDictionary<string, string>): TDictionary<string, TMondayLabelColor>;
+// The colour of one label: its "hex" override when there is one, else "color"
+class function TMondayBoardSchema.TryGetFillColor(ALabel: TJSONObject; out ARGB: Cardinal): Boolean;
 var
-  LRoot:    TJSONValue;
-  LColors:  TJSONObject;
-  LEntry:   TJSONValue;
-  LLabel:   TPair<string, string>;
-  LColor:   TMondayLabelColor;
-  LFill:    Cardinal;
-  LBorder:  Cardinal;
+  LColor: TJSONValue;
+  I:      Integer;
 begin
-  Result := TDictionary<string, TMondayLabelColor>.Create;
-  if ASettingsStr = '' then Exit;
-  LRoot := TJSONObject.ParseJSONValue(ASettingsStr);
-  if LRoot = nil then Exit;
-  try
-    if not (LRoot is TJSONObject) then Exit;
-    LColors := TJSONObject(LRoot).GetValue<TJSONObject>('labels_colors', nil);
-    if LColors = nil then Exit;
-    for LLabel in ALabels do
+  if TryParseHexColor(ALabel.GetValue<string>('hex', ''), ARGB) then
+    Exit(True);
+
+  LColor := ALabel.GetValue('color');
+  if LColor = nil then
+    Exit(False);
+  for I := Low(STATUS_COLORS) to High(STATUS_COLORS) do
+    if SameText(LColor.Value, STATUS_COLORS[I].Name) then
     begin
-      LEntry := LColors.GetValue(LLabel.Value);   // key = the label's index
-      if not (LEntry is TJSONObject) then Continue;
-      if not TryParseHexColor(TJSONObject(LEntry).GetValue<string>('color', ''), LFill) then
-        Continue;
-      if not TryParseHexColor(TJSONObject(LEntry).GetValue<string>('border', ''), LBorder) then
-        LBorder := LFill;
-      LColor.Fill   := LFill;
-      LColor.Border := LBorder;
-      Result.AddOrSetValue(LLabel.Key, LColor);
+      ARGB := STATUS_COLORS[I].RGB;
+      Exit(True);
     end;
-  finally
-    LRoot.Free;
-  end;
+  Result := False;
 end;
 
+// settings: {"labels":[{"id":1,"label":"Done","color":"done_green","is_deactivated":false},...]}
+// A label's id is the "index" that writes and filters use.
+class procedure TMondayBoardSchema.ParseStatusSettings(ASettings: TJSONValue;
+  ALabels: TDictionary<string, string>; AColors: TDictionary<string, TMondayLabelColor>);
+var
+  LLabels:      TJSONArray;
+  LItem:        TJSONValue;
+  LLabel:       TJSONObject;
+  LName:        string;
+  LId:          string;
+  LDeactivated: Boolean;
+  LColor:       TMondayLabelColor;
+begin
+  if not (ASettings is TJSONObject) then Exit;
+  LLabels := TJSONObject(ASettings).GetValue<TJSONArray>('labels', nil);
+  if LLabels = nil then Exit;
+
+  // Active labels first: a deactivated one (which items may still carry) never takes over a name
+  for LDeactivated in [False, True] do
+    for LItem in LLabels do
+    begin
+      if not (LItem is TJSONObject) then Continue;
+      LLabel := TJSONObject(LItem);
+      if LLabel.GetValue<Boolean>('is_deactivated', False) <> LDeactivated then Continue;
+      LName := LLabel.GetValue<string>('label', '');
+      LId   := LLabel.GetValue<string>('id', '');
+      if (LName = '') or (LId = '') or ALabels.ContainsKey(LName) then Continue;
+      ALabels.Add(LName, LId);
+      if TryGetFillColor(LLabel, LColor.Fill) then
+      begin
+        LColor.Border := BorderOf(LColor.Fill);
+        AColors.Add(LName, LColor);
+      end;
+    end;
+end;
 function TMondayBoardSchema.TryGetLabelColor(ABoardId: Int64; const AColumnId, ALabel: string;
   out AColor: TMondayLabelColor): Boolean;
 var
@@ -349,8 +410,8 @@ var
   LBoard:       TJSONObject;
   LColumns:     TJSONArray;
   LColObj:      TJSONObject;
-  LSettingsStr: string;
   LLabels:      TDictionary<string, string>;
+  LColors:      TDictionary<string, TMondayLabelColor>;
   I:            Integer;
 begin
   LVars := TJSONObject.Create;
@@ -391,11 +452,11 @@ begin
     Result[I].FieldType  := MapColumnType(Result[I].ColumnType);
     if Result[I].ColumnType = 'status' then
     begin
-      LSettingsStr := LColObj.GetValue<string>('settings_str', '');
-      LLabels      := ParseStatusLabels(LSettingsStr);
-      FLabelCache.AddOrSetValue(LabelKey(ABoardId, Result[I].Id), LLabels);
-      FColorCache.AddOrSetValue(LabelKey(ABoardId, Result[I].Id),
-        ParseLabelColors(LSettingsStr, LLabels));
+      LLabels := TDictionary<string, string>.Create;
+      FLabelCache.AddOrSetValue(LabelKey(ABoardId, Result[I].Id), LLabels);   // the cache owns both
+      LColors := TDictionary<string, TMondayLabelColor>.Create;
+      FColorCache.AddOrSetValue(LabelKey(ABoardId, Result[I].Id), LColors);
+      ParseStatusSettings(LColObj.GetValue('settings'), LLabels, LColors);
     end;
   end;
 end;

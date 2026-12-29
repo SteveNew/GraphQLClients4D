@@ -193,6 +193,8 @@ type
     [Test]
     procedure Insert_ResultIsWrittenIntoAReadOnlyField;
     [Test]
+    procedure Insert_ResultLineWithSpacesAroundEquals_IsWrittenBack;
+    [Test]
     procedure WriteBackFailure_DoesNotLeaveAcceptedRowPending;
   end;
 
@@ -811,6 +813,20 @@ begin
   Assert.AreEqual('n9', FDataSet.FieldByName('id').AsString, 'server id written back');
   Assert.IsFalse(FDataSet.CanModify and FDataSet.UpdateOptions.EnableUpdate,
     'permissions are back to insert-only');
+end;
+
+procedure TGraphQLQueryWriteBackTests.Insert_ResultLineWithSpacesAroundEquals_IsWrittenBack;
+begin
+  FDataSet.InsertMutation.Text  := 'mutation($name:String){ create(name:$name){ id } }';
+  FDataSet.MutationResults.Text := 'id = create.id';
+  LoadAndOpen('[{"id":"a1","name":"Ann"}]');
+  FTransport.AddResponse('{"data":{"create":{"id":"n9"}}}');
+  FDataSet.Append;
+  FDataSet.FieldByName('name').AsString := 'Cy';
+  FDataSet.Post;
+  Assert.AreEqual(0, FDataSet.ApplyUpdates(0));
+  Assert.IsTrue(FDataSet.Locate('name', 'Cy', []));
+  Assert.AreEqual('n9', FDataSet.FieldByName('id').AsString, 'server id written back');
 end;
 
 procedure TGraphQLQueryWriteBackTests.Delete_UsesOriginalValues;
