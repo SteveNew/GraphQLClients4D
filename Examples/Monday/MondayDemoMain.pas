@@ -1,4 +1,4 @@
-﻿unit MondayDemoMain;
+unit MondayDemoMain;
 
 {
   Example: a monday.com board in a TDBGrid.
@@ -14,6 +14,9 @@
 
   Editing is cached: change cells in the grid, then press "Apply updates" to send
   the changes to monday.com (CachedUpdates = True on MondayDataSet1).
+
+  "Open" loads the board with OpenAsync, so the window stays responsive meanwhile.
+  The buttons that need the dataset are disabled until it has loaded.
 }
 
 interface
@@ -67,6 +70,9 @@ type
     procedure MondayDataSet1UpdateError(Sender: TObject; const ADelta: TGraphQLDelta;
       AMutationIndex: Integer; const AError: string;
       var AAction: TGraphQLUpdateErrorAction);
+  private
+    procedure BoardLoaded(Sender: TObject; const AError: string);
+    procedure SetBusy(ABusy: Boolean);
   end;
 
 var
@@ -107,7 +113,31 @@ begin
   //     CompareValue := 'Done,Stuck';       // status labels are resolved to indices
   //     Operator     := TMondayFilterOperator.foAnyOf;
   //   end;
-  MondayDataSet1.Open;
+  if MondayDataSet1.Active then
+    Exit;
+  SetBusy(True);
+  lblProgress.Caption := 'Loading...';
+  MondayDataSet1.OpenAsync(BoardLoaded);
+end;
+
+// Runs on the main thread, so it can touch the form directly
+procedure TMondayDemoForm.BoardLoaded(Sender: TObject; const AError: string);
+begin
+  SetBusy(False);
+  if AError <> '' then
+  begin
+    lblProgress.Caption := 'Not loaded';
+    ShowMessage('The board could not be loaded: ' + AError);
+  end;
+end;
+
+// While loading, the dataset refuses to be used
+procedure TMondayDemoForm.SetBusy(ABusy: Boolean);
+var
+  LButton: TButton;
+begin
+  for LButton in [btnOpen, btnNextPage, btnApply, btnShowQuery, btnAddItem, btnRenameItem] do
+    LButton.Enabled := not ABusy;
 end;
 
 procedure TMondayDemoForm.btnNextPageClick(Sender: TObject);

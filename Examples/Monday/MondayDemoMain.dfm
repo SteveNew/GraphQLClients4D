@@ -186,6 +186,7 @@ object MondayDemoForm: TMondayDemoForm
     object MondayDataSet1project_status: TWideStringField
       DisplayLabel = 'Status'
       FieldName = 'project_status'
+      Size = 30
     end
     object MondayDataSet1date: TDateField
       DisplayLabel = 'Due Date'
