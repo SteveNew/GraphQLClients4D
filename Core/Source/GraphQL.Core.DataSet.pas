@@ -56,6 +56,17 @@ type
     FOnAfterOpen:       TGraphQLOpenEvent;
     FOnUpdateError:     TGraphQLUpdateErrorEvent;
     FOnFetchProgress:   TGraphQLFetchProgressEvent;
+    FLoadThread:        TThread;            // non-nil from OpenAsync until its callbacks are delivered
+    FLoadCallback:      TGraphQLOpenEvent;
+    FLoadError:         string;
+    FLoadWaits:         Integer;            // > 0 while the main thread waits for the load to end
+
+    function  OnLoadThread: Boolean;
+    procedure CheckNotLoading(const AAction: string);
+    procedure WaitForLoad;
+    procedure FinishLoad;                   // main thread, after OpenAsync
+    procedure ConnectionClosing(Sender: TObject);
+    procedure ReportProgress;
 
     // Hide inapplicable TFDMemTable published properties
     // (never used by design, so the "private symbol never used" hint is switched off)
@@ -90,6 +101,8 @@ type
     // Fetches and loads the first page. Vendors may extend it (e.g. fetch all pages).
     procedure LoadInitialData; virtual;
     procedure OpenCursor(InfoQuery: Boolean); override;
+    procedure DoBeforeOpen; override;
+    procedure DoBeforeClose; override;
     procedure DoAfterOpen; override;
     procedure InternalRefresh; override;
     // TDBNavigator's Apply Updates button runs through IDataSetCommandSupport, which
@@ -122,11 +135,18 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor  Destroy; override;
+    // Waits for a running OpenAsync before anything is torn down
+    procedure BeforeDestruction; override;
 
     // Fills FieldDefs from DefineFields without opening the dataset. Used at design
     // time so the Fields Editor can create persistent fields ("Add all fields").
     // Raises when the dataset is active or has no Connection.
     procedure LoadFieldDefs;
+    // Opens on a background thread. Bound controls are detached while it loads, and AOnComplete,
+    // OnAfterOpen and OnFetchProgress are called on the main thread (a program without a message
+    // loop must call CheckSynchronize). The standard TDataSet events such as AfterOpen still run
+    // on the loading thread. Until then the dataset refuses Open, Close, Refresh, FetchNextPage,
+    // ApplyUpdates and a new Connection; freeing it, or its Connection, waits for the load.
     procedure OpenAsync(AOnComplete: TGraphQLOpenEvent = nil);
     procedure FetchNextPage;
     function  ApplyUpdates(AMaxErrors: Integer): Integer; reintroduce;
@@ -136,6 +156,8 @@ type
     property TotalItemCount:  Integer read FTotalItemCount;
     property FetchedCount:    Integer read FFetchedCount;
     property CurrentCursor:   string  read FCurrentCursor;
+    // True from OpenAsync until its callbacks are delivered
+    function  Loading: Boolean;
     property LastQuery:       string  read FLastQuery;
     // The most recent page response (or Execute response), whole - handy to see what the server
     // actually returned, e.g. to find the right ItemsPath. nil before the first request.
@@ -188,6 +210,8 @@ procedure TGraphQLDataSet.SetConnection(AValue: TGraphQLConnection);
 begin
   if AValue = FConnection then
     Exit;
+  if (FLoadThread <> nil) and not FLoadThread.Finished then
+    CheckNotLoading('change Connection');
   if FConnection <> nil then
     FConnection.RemoveFreeNotification(Self);
   FConnection := AValue;
@@ -200,6 +224,117 @@ begin
   inherited;
   if (Operation = opRemove) and (AComponent = FConnection) then
     SetConnection(nil);
+end;
+
+function TGraphQLDataSet.Loading: Boolean;
+begin
+  Result := FLoadThread <> nil;
+end;
+
+function TGraphQLDataSet.OnLoadThread: Boolean;
+begin
+  Result := (FLoadThread <> nil) and (TThread.CurrentThread.ThreadID = FLoadThread.ThreadID);
+end;
+
+// The loading thread owns the dataset until FinishLoad; only it may work on it
+procedure TGraphQLDataSet.CheckNotLoading(const AAction: string);
+begin
+  if Loading and not OnLoadThread then
+    raise EGraphQLError.CreateFmt('TGraphQLDataSet: cannot %s while OpenAsync is loading', [AAction]);
+end;
+
+procedure TGraphQLDataSet.DoBeforeOpen;
+begin
+  CheckNotLoading('open');
+  inherited;
+end;
+
+procedure TGraphQLDataSet.DoBeforeClose;
+begin
+  CheckNotLoading('close');
+  inherited;
+end;
+
+// TThread.WaitFor on the main thread also runs queued calls, FinishLoad among them; the counter
+// makes that one do nothing, as the caller is not ready for callbacks.
+procedure TGraphQLDataSet.WaitForLoad;
+begin
+  if (FLoadThread = nil) or OnLoadThread then
+    Exit;
+  Inc(FLoadWaits);
+  try
+    FLoadThread.WaitFor;
+  finally
+    Dec(FLoadWaits);
+  end;
+end;
+
+procedure TGraphQLDataSet.BeforeDestruction;
+begin
+  if FLoadThread <> nil then
+  begin
+    Inc(FLoadWaits);   // stays up: a dataset that is going away calls nobody back
+    WaitForLoad;
+    if FConnection <> nil then
+      FConnection.RemoveLoadWaiter(ConnectionClosing);
+    FreeAndNil(FLoadThread);   // also drops what the thread still had queued
+  end;
+  inherited;
+end;
+
+// The connection is about to be destroyed: let the load finish while it is still whole
+procedure TGraphQLDataSet.ConnectionClosing(Sender: TObject);
+begin
+  (Sender as TGraphQLConnection).RemoveLoadWaiter(ConnectionClosing);
+  WaitForLoad;
+  if FLoadThread <> nil then
+    TThread.ForceQueue(FLoadThread, FinishLoad);   // deliver the callbacks after all
+end;
+
+procedure TGraphQLDataSet.FinishLoad;
+var
+  LThread:    TThread;
+  LCallback:  TGraphQLOpenEvent;
+  LAfterOpen: TGraphQLOpenEvent;
+  LError:     string;
+begin
+  if (FLoadThread = nil) or (FLoadWaits > 0) then
+    Exit;
+  LThread     := FLoadThread;
+  FLoadThread := nil;
+  LThread.WaitFor;
+  LThread.Free;
+  if FConnection <> nil then
+    FConnection.RemoveLoadWaiter(ConnectionClosing);
+
+  LCallback  := FLoadCallback;
+  LAfterOpen := FOnAfterOpen;
+  LError     := FLoadError;
+  EnableControls;   // bound controls see the result from here
+  if Assigned(LCallback)  then LCallback(Self, LError);
+  if Assigned(LAfterOpen) then LAfterOpen(Self, LError);
+end;
+
+procedure TGraphQLDataSet.ReportProgress;
+var
+  LFetched: Integer;
+  LTotal:   Integer;
+begin
+  if not Assigned(FOnFetchProgress) then
+    Exit;
+  if not OnLoadThread then
+  begin
+    FOnFetchProgress(Self, FFetchedCount, FTotalItemCount);
+    Exit;
+  end;
+  LFetched := FFetchedCount;
+  LTotal   := FTotalItemCount;
+  TThread.Queue(FLoadThread,
+    procedure
+    begin
+      if (FLoadWaits = 0) and Assigned(FOnFetchProgress) then
+        FOnFetchProgress(Self, LFetched, LTotal);
+    end);
 end;
 
 procedure TGraphQLDataSet.CheckConnection;
@@ -298,6 +433,7 @@ end;
 
 procedure TGraphQLDataSet.LoadFieldDefs;
 begin
+  CheckNotLoading('load field definitions');
   if Active then
     raise EGraphQLError.Create('TGraphQLDataSet.LoadFieldDefs: close the dataset first');
   if FConnection = nil then
@@ -427,6 +563,7 @@ end;
 
 procedure TGraphQLDataSet.InternalRefresh;
 begin
+  CheckNotLoading('refresh');
   CheckReady;
   EmptyDataSet;
   ResetLoadState;
@@ -511,8 +648,7 @@ begin
         GetRow.AcceptChanges;
     end;
     Inc(FFetchedCount, AItems.Count);
-    if Assigned(FOnFetchProgress) then
-      FOnFetchProgress(Self, FFetchedCount, FTotalItemCount);
+    ReportProgress;
   finally
     if LWasNoInsert then
       UpdateOptions.EnableInsert := False;
@@ -527,6 +663,7 @@ var
   LResponse: IGraphQLResponse;
   LItems:    TJSONArray;
 begin
+  CheckNotLoading('fetch a page');
   if FCurrentCursor = '' then
     Exit;
 
@@ -543,31 +680,27 @@ begin
 end;
 
 procedure TGraphQLDataSet.OpenAsync(AOnComplete: TGraphQLOpenEvent);
-var
-  LCallback:  TGraphQLOpenEvent;
-  LAfterOpen: TGraphQLOpenEvent;
-  LThread:    TThread;
 begin
-  LCallback  := AOnComplete;
-  LAfterOpen := FOnAfterOpen;
-  LThread    := TThread.CreateAnonymousThread(procedure
-  var
-    LError: string;
-  begin
-    LError := '';
-    try
-      Open;
-    except
-      on E: Exception do LError := E.Message;
-    end;
-    // Callbacks fire on the background thread — UI callers must marshal themselves
-    if Assigned(LCallback)  then LCallback(Self, LError);
-    if Assigned(LAfterOpen) then LAfterOpen(Self, LError);
-  end);
-  LThread.FreeOnTerminate := True;
-  LThread.Start;
-end;
+  if Loading then
+    raise EGraphQLError.Create('TGraphQLDataSet: OpenAsync is already loading');
 
+  FLoadCallback := AOnComplete;
+  FLoadError    := '';
+  DisableControls;   // the background thread must not reach any bound control
+  FLoadThread := TThread.CreateAnonymousThread(procedure
+    begin
+      try
+        Open;
+      except
+        on E: Exception do FLoadError := E.Message;
+      end;
+      TThread.Queue(TThread.CurrentThread, FinishLoad);
+    end);
+  FLoadThread.FreeOnTerminate := False;
+  if FConnection <> nil then
+    FConnection.AddLoadWaiter(ConnectionClosing);
+  FLoadThread.Start;
+end;
 function TGraphQLDataSet.BuildDeltaRecord(ADeltaDS: TDataSet): TGraphQLDelta;
 var
   LField:  TField;
@@ -612,6 +745,7 @@ var
   LRow:         TFDDatSRow;
   LDeferred:    TObject;   // an exception from DoMutationApplied, raised once the rows are accepted
 begin
+  CheckNotLoading('apply updates');
   CheckConnection;
   LErrorCount  := 0;
   LDeferred    := nil;

@@ -279,6 +279,16 @@ end;
 
 `Open`, `Active := True` and a streamed `Active = True` all behave identically and fetch the first page. `Refresh` reloads **in place**: current rows and any pending cached updates are discarded and the first page (all pages with `AutoFetchAll`) is fetched again. It works the same whether you call `FDS.Refresh` or a `TDBNavigator` Refresh button does. `Refresh` does not re-read the board's column schema or rebuild the fields; call `Close` then `Open` after changing `Columns`, or after a board's columns change.
 
+### Loading in the background
+
+```pascal
+FDS.OpenAsync(HandleLoaded);   // procedure HandleLoaded(Sender: TObject; const AError: string)
+```
+
+`OpenAsync` fetches and loads on a background thread. Bound controls are detached while it runs and see the data when it is done. `HandleLoaded`, `OnAfterOpen` and `OnFetchProgress` are called on the main thread, so they may update the UI (a program without a message loop has to call `CheckSynchronize`). The standard `TDataSet` events such as `AfterOpen` or `AfterScroll` still run on the loading thread.
+
+While `FDS.Loading` is `True` the dataset raises `EGraphQLError` on `Open`, `Close`, `Refresh`, `FetchNextPage`, `ApplyUpdates` and a change of `Connection`; do not edit or navigate it either. Freeing the dataset or its connection waits for the load to finish (at most the connection's `Timeout` per request).
+
 ### Emoji and Unicode in a grid
 
 Text fields are Unicode (`ftWideString`), so emoji and non-Latin text survive intact in the dataset. `TDBGrid` draws text with GDI, which shows emoji as small monochrome glyphs. For colour emoji, `Vcl\GraphQL.Vcl.GridEmoji.pas` is a small VCL-only helper (Direct2D/DirectWrite, Windows 10+): set `DBGrid.DefaultDrawing := False` and call `TGridEmojiPainter.DrawColumnCell(...)` from `OnDrawColumnCell`. Cells without emoji use the grid's normal drawing. It lives in the example, not in the packages, so the dataset and connection code stay free of VCL/FMX specifics.

@@ -34,6 +34,7 @@ type
     FHeaders:   TStringList;
     FTransport: IGraphQLTransport;
     FTimeout:   Integer;
+    FLoadWaiters: TList<TNotifyEvent>;   // datasets loading on a background thread
     function GetHeaders: TStrings;
     function BuildHeaderArray: TArray<TPair<string, string>>;
     function GetOrCreateTransport: IGraphQLTransport;
@@ -44,6 +45,12 @@ type
   public
     constructor Create(AOwner: TComponent); override;
     destructor  Destroy; override;
+    // Waits for the datasets that are loading through this connection
+    procedure BeforeDestruction; override;
+    // Used by datasets around a background load (main thread only): AWait must block until
+    // the load has ended and then remove itself.
+    procedure AddLoadWaiter(AWait: TNotifyEvent);
+    procedure RemoveLoadWaiter(AWait: TNotifyEvent);
     function Execute(const AQuery: string;
                      AVariables: TJSONObject = nil): IGraphQLResponse; virtual;
     property Transport: IGraphQLTransport read FTransport write FTransport;
@@ -100,14 +107,33 @@ end;
 constructor TGraphQLConnection.Create(AOwner: TComponent);
 begin
   inherited;
-  FHeaders := TStringList.Create;
-  FTimeout := 30000;
+  FHeaders     := TStringList.Create;
+  FLoadWaiters := TList<TNotifyEvent>.Create;
+  FTimeout     := 30000;
 end;
 
 destructor TGraphQLConnection.Destroy;
 begin
+  FLoadWaiters.Free;
   FHeaders.Free;
   inherited;
+end;
+
+procedure TGraphQLConnection.BeforeDestruction;
+begin
+  while (FLoadWaiters <> nil) and (FLoadWaiters.Count > 0) do
+    FLoadWaiters.Last()(Self);
+  inherited;
+end;
+
+procedure TGraphQLConnection.AddLoadWaiter(AWait: TNotifyEvent);
+begin
+  FLoadWaiters.Add(AWait);
+end;
+
+procedure TGraphQLConnection.RemoveLoadWaiter(AWait: TNotifyEvent);
+begin
+  FLoadWaiters.Remove(AWait);
 end;
 
 function TGraphQLConnection.GetHeaders: TStrings;

@@ -1,4 +1,4 @@
-﻿<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
     <PropertyGroup>
         <ProjectGuid>{3A26BFEE-DA4C-4CA0-9A47-8912E8D81F89}</ProjectGuid>
         <MainSource>GraphQL.Core.Tests.dpr</MainSource>
@@ -82,6 +82,7 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="GraphQL.Core.Mocks.pas"/>
+        <DCCReference Include="GraphQL.Core.Async.Tests.pas"/>
         <DCCReference Include="GraphQL.Core.Transport.Tests.pas"/>
         <DCCReference Include="GraphQL.Core.Connection.Tests.pas"/>
         <DCCReference Include="GraphQL.Core.TypeMapper.Tests.pas"/>

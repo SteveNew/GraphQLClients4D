@@ -14,7 +14,8 @@ uses
   GraphQL.Core.DataSet.Tests       in 'GraphQL.Core.DataSet.Tests.pas',
   GraphQL.Core.ApplyUpdates.Tests  in 'GraphQL.Core.ApplyUpdates.Tests.pas',
   GraphQL.Core.Query.Tests      in 'GraphQL.Core.Query.Tests.pas',
-  GraphQL.Core.Introspection.Tests in 'GraphQL.Core.Introspection.Tests.pas';
+  GraphQL.Core.Introspection.Tests in 'GraphQL.Core.Introspection.Tests.pas',
+  GraphQL.Core.Async.Tests         in 'GraphQL.Core.Async.Tests.pas';
 
 var
   Runner:  ITestRunner;

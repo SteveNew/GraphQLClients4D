@@ -42,6 +42,8 @@ type
     [Test]
     procedure Open_AutoFetchAll_LoadsAllPages;
     [Test]
+    procedure OpenAsync_AutoFetchAll_LoadsAllPagesOnTheLoadingThread;
+    [Test]
     procedure Open_SchemaCache_SecondOpenDoesNotRefetchSchema;
     [Test]
     procedure ApplyUpdates_Update_SendsChangeMultipleColumnValues;
@@ -351,6 +353,26 @@ begin
     'AutoFetchAll should load records from both pages');
   Assert.AreEqual(3, FCapture.CallCount,
     'Expected 3 transport calls: 1 schema + 1 page-1 + 1 page-2');
+end;
+
+// AutoFetchAll calls FetchNextPage from the loading thread, which must be let through
+procedure TMondayDataSetTests.OpenAsync_AutoFetchAll_LoadsAllPagesOnTheLoadingThread;
+var
+  I: Integer;
+begin
+  FCapture.AddResponse(SCHEMA_JSON);
+  FCapture.AddResponse(ITEMS_PAGE1_JSON);
+  FCapture.AddResponse(ITEMS_PAGE2_JSON);
+  FDataSet.AutoFetchAll := True;
+  FDataSet.OpenAsync;
+  for I := 1 to 500 do
+  begin
+    if not FDataSet.Loading then
+      Break;
+    CheckSynchronize(10);
+  end;
+  Assert.IsFalse(FDataSet.Loading);
+  Assert.AreEqual(2, Integer(FDataSet.RecordCount));
 end;
 
 procedure TMondayDataSetTests.Open_SchemaCache_SecondOpenDoesNotRefetchSchema;
